@@ -102,7 +102,6 @@ Use placeholders for both giver and receiver:
 - Format: `{{GIVER_FIELD}}`, `{{RECEIVER_FIELD}}`
 - **Case-insensitive** field matching: `team`, `TEAM`, and `Team` all resolve to `{{GIVER_TEAM}}`
 - Replace any field from `participants.json`
-- Replace `{{SENDER_NAME}}` from `config.env`
 
 ### Example:
 ```html
@@ -138,35 +137,6 @@ python hohoho.py \
 
 ---
 
-## 🧪 Minimal Working Example
-
-Use the following minimal files:
-
-### participants.json
-```json
-{
-  "participants": [
-    { "id": 1, "name": "Alice", "email": "alice@example.com" },
-    { "id": 2, "name": "Bob", "email": "bob@example.com" }
-  ]
-}
-```
-
-### email_template.html
-```html
-<p>Hello {{GIVER_NAME}},</p>
-<p>You are Secret Santa for {{RECEIVER_NAME}}!</p>
-```
-
-### config.env
-```env
-EMAIL_SUBJECT=Your Secret Santa Assignment
-TEMPLATE_PATH=email_template.html
-SENDER_NAME=Secret Santa Bot
-```
-
----
-
 ## ✅ Summary
 
 | File | Purpose |
@@ -180,3 +150,6 @@ SENDER_NAME=Secret Santa Bot
 
 🎄 Happy gifting! Built with Python + Gmail + holiday spirit.
 
+## 📝 License
+
+This project is licensed under the [MIT License](LICENSE).
