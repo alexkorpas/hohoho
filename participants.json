@@ -1,0 +1,49 @@
+{
+  "participants": [
+    {
+      "id": "alice",
+      "name": "Alice",
+      "email": "alice@example.com",
+      "team": "Marketing",
+      "favorite_thing": "Pumpkin spice lattes ☕",
+      "quote": "Let's circle back!"
+    },
+    {
+      "id": "bob",
+      "name": "Bob",
+      "email": "bob@example.com",
+      "team": "Engineering",
+      "favorite_thing": "Keyboard shortcuts ⌨️",
+      "quote": "It works on my machine."
+    },
+    {
+      "id": "carol",
+      "name": "Carol",
+      "email": "carol@example.com",
+      "team": "Design",
+      "favorite_thing": "Gradient color palettes 🎨",
+      "quote": "Make it pop!"
+    },
+    {
+      "id": "dave",
+      "name": "Dave",
+      "email": "dave@example.com",
+      "team": "Support",
+      "favorite_thing": "Happy customers 😊",
+      "quote": "Have you tried turning it off and on again?"
+    },
+    {
+      "id": "eve",
+      "name": "Eve",
+      "email": "eve@example.com",
+      "team": "Finance",
+      "favorite_thing": "Spreadsheets 📊",
+      "quote": "That's not in the budget."
+    }
+  ],
+  "exclusions": [
+    { "giver": "alice", "receiver": "bob", "bidirectional": true },
+    { "giver": "carol", "receiver": "dave", "bidirectional": false }
+  ]
+}
+

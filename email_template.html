@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Secret Santa Assignment</title>
+</head>
+<body style="margin: 0; padding: 0; font-family: Arial, sans-serif; background-color: #f2f2f2;">
+  <table width="100%" bgcolor="#f2f2f2" cellpadding="0" cellspacing="0">
+    <tr>
+      <td align="center">
+        <table width="600" cellpadding="20" cellspacing="0" style="background: #ffffff; background-size: cover; border-radius: 10px; box-shadow: 0 0 10px rgba(0,0,0,0.1); margin: 40px auto;">
+          <tr>
+            <td align="center">
+              <h2 style="color: #D2232A;">🎅 Santa Had a Snack Emergency 🎄</h2>
+            </td>
+          </tr>
+          <tr>
+            <td style="font-size: 16px; color: #333;">
+              <p>Hey <strong>{{GIVER_NAME}}</strong> from <strong>{{GIVER_TEAM}}</strong>,</p>
+              <p>Santa was *this* close to delivering all the gifts, but… he discovered an all-you-can-eat cookie buffet and hasn’t moved since. 🍪😵</p>
+              <p>So he asked <strong>{{SENDER_NAME}}</strong> (yes, that's me) to assign <strong>you</strong> to a very important mission.</p>
+              <p>You are now the official <strong>Secret Santa</strong> of <strong>{{RECEIVER_NAME}}</strong>! 🎁</p>
+
+              <h3 style="color: #D2232A;">Your Secret Profile:</h3>
+              <ul>
+                <li>🎯 Your motto: “{{GIVER_QUOTE}}”</li>
+                <li>❤️ Favorite thing: {{GIVER_FAVORITE_THING}}</li>
+              </ul>
+
+              <p><em>This message is extremely confidential. No one — not even Santa, not even {{SENDER_NAME}}, not even your dog — knows this assignment.</em></p>
+              <p>Now go forth, bring the joy, and may your gift be the talk of the North Pole. 🎄</p>
+              <p style="margin-top: 30px;">Happy gifting,<br><strong>{{SENDER_NAME}}</strong></p>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" style="font-size: 12px; color: #777;">
+              <p>🎁 This is an automated email sent by your Secret Santa script. Please do not reply unless you're Santa himself.</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+
