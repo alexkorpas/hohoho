@@ -36,7 +36,7 @@ GMAIL_USER=your.email@gmail.com
 GMAIL_PASSWORD=your_app_password_here
 ```
 
-#### 📘 How to create a Gmail App Password:
+##### 📘 How to create a Gmail App Password:
 1. Go to [https://myaccount.google.com](https://myaccount.google.com) and log into your Gmail account.
 2. Navigate to **Security** in the sidebar.
 3. Make sure **2-Step Verification** is turned on.
