@@ -135,7 +135,7 @@ def main():
         for giver_id, receiver_id in draw.items():
             giver = next(p for p in participants if str(p["id"]) == giver_id)
             receiver = next(p for p in participants if str(p["id"]) == receiver_id)
-            print(f"{giver['name']} -> {receiver['name']}")
+            print(f"{giver['id']} -> {receiver['id']}")
         print("Dry run complete. Emails not sent.")
         return
 
