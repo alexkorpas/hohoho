@@ -11,19 +11,27 @@ def load_credentials(credentials_file):
     credentials = {}
     with open(credentials_file, 'r') as file:
         for line in file:
-            if '=' in line:
-                key, value = line.strip().split('=', 1)
-                credentials[key.strip()] = value.strip()
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            if '=' not in line:
+                continue
+            key, value = line.split('=', 1)
+            credentials[key.strip()] = value.strip()
     return credentials["GMAIL_USER"], credentials["GMAIL_PASSWORD"]
 
-# Load config from a separate file (non-secret values)
+# Load config from a file
 def load_config(config_file):
     config = {}
     with open(config_file, 'r') as file:
         for line in file:
-            if '=' in line:
-                key, value = line.strip().split('=', 1)
-                config[key.strip()] = value.strip()
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            if '=' not in line:
+                continue
+            key, value = line.split('=', 1)
+            config[key.strip()] = value.strip()
     return config
 
 # Load participants and exclusions from a file
@@ -33,34 +41,33 @@ def load_participants(file_path):
     participants = data["participants"]
     exclusions = set()
     for exclusion in data.get("exclusions", []):
-        giver = exclusion["giver"]
-        receiver = exclusion["receiver"]
         if exclusion.get("bidirectional", True):
-            exclusions.add((giver, receiver))
-            exclusions.add((receiver, giver))
+            exclusions.add((str(exclusion["giver"]), str(exclusion["receiver"])))
+            exclusions.add((str(exclusion["receiver"]), str(exclusion["giver"])))
         else:
-            exclusions.add((giver, receiver))
+            exclusions.add((str(exclusion["giver"]), str(exclusion["receiver"])))
     return participants, exclusions
 
-# Build a graph where nodes are participant IDs and edges represent allowed assignments
-def build_graph(participant_ids, exclusions):
+# Build a graph where nodes are participants and edges represent allowed assignments
+def build_graph(participants, exclusions):
     graph = defaultdict(list)
-    for giver in participant_ids:
-        for receiver in participant_ids:
+    ids = [str(p["id"]) for p in participants]
+    for giver in ids:
+        for receiver in ids:
             if giver != receiver and (giver, receiver) not in exclusions:
                 graph[giver].append(receiver)
     return graph
 
 # Perform the Secret Santa draw using graph traversal
 def secret_santa_draw(graph):
-    givers = list(graph.keys())
-    for _ in range(1000):
-        random.shuffle(givers)
+    ids = list(graph.keys())
+    while True:
+        random.shuffle(ids)
         draw = {}
-        available = set(givers)
+        available = set(ids)
         valid = True
-        for giver in givers:
-            choices = [r for r in graph[giver] if r in available]
+        for giver in ids:
+            choices = [receiver for receiver in graph[giver] if receiver in available]
             if not choices:
                 valid = False
                 break
@@ -69,12 +76,11 @@ def secret_santa_draw(graph):
             available.remove(receiver)
         if valid:
             return draw
-    raise Exception("Could not find a valid draw. Check exclusions.")
 
 # Send an email
-def send_email(gmail_user, gmail_password, sender, receiver_email, subject, message):
+def send_email(gmail_user, gmail_password, sender_name, receiver_email, subject, message):
     msg = MIMEMultipart()
-    msg["From"] = sender
+    msg["From"] = f"{sender_name} <{gmail_user}>"
     msg["To"] = receiver_email
     msg["Subject"] = subject
 
@@ -82,19 +88,22 @@ def send_email(gmail_user, gmail_password, sender, receiver_email, subject, mess
 
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
         server.login(gmail_user, gmail_password)
-        server.sendmail(sender, receiver_email, msg.as_string())
+        server.sendmail(gmail_user, receiver_email, msg.as_string())
 
 # Load email template from file
 def load_email_template(template_file):
-    with open(template_file, 'r', encoding='utf-8') as file:
+    with open(template_file, 'r') as file:
         return file.read()
 
 # Generate email content dynamically
-def generate_email_content(template, giver_info, receiver_info):
+def generate_email_content(template, giver_info, receiver_info, config):
     content = template
     for placeholder, value in {**giver_info, **receiver_info}.items():
-        content = content.replace(f"{{{{GIVER_{placeholder.upper()}}}}}", str(giver_info.get(placeholder, "")))
-        content = content.replace(f"{{{{RECEIVER_{placeholder.upper()}}}}}", str(receiver_info.get(placeholder, "")))
+        key = f"{{{{GIVER_{placeholder.upper()}}}}}"
+        content = content.replace(key, str(giver_info.get(placeholder, "")))
+        key = f"{{{{RECEIVER_{placeholder.upper()}}}}}"
+        content = content.replace(key, str(receiver_info.get(placeholder, "")))
+    content = content.replace("{{SENDER_NAME}}", config.get("SENDER_NAME", "Secret Santa"))
     return content
 
 # Main function
@@ -104,53 +113,47 @@ def main():
     parser.add_argument("--credentials", default="credentials.env", help="Path to the credentials file (default: credentials.env).")
     parser.add_argument("--config", default="config.env", help="Path to the config file (default: config.env).")
     parser.add_argument("--dry-run", action="store_true", help="Perform a dry run without sending emails.")
+
     args = parser.parse_args()
 
     # Load credentials and config
     gmail_user, gmail_password = load_credentials(args.credentials)
     config = load_config(args.config)
 
-    email_subject = config.get("EMAIL_SUBJECT", "🎄 Secret Santa Assignment")
-    template_path = config.get("TEMPLATE_PATH", "email_template.html")
-    sender_name = config.get("SENDER_NAME", gmail_user)
-
     # Load participants and exclusions
     participants, exclusions = load_participants(args.file)
-    id_to_participant = {p["id"]: p for p in participants}
-    participant_ids = list(id_to_participant.keys())
 
     # Load email template
-    email_template = load_email_template(template_path)
+    email_template = load_email_template(config.get("TEMPLATE_PATH", "email_template.html"))
 
     # Build the graph and perform the draw
-    graph = build_graph(participant_ids, exclusions)
+    graph = build_graph(participants, exclusions)
     draw = secret_santa_draw(graph)
 
     if args.dry_run:
         print("Secret Santa Draw Results:")
         for giver_id, receiver_id in draw.items():
-            giver = id_to_participant[giver_id]
-            receiver = id_to_participant[receiver_id]
+            giver = next(p for p in participants if str(p["id"]) == giver_id)
+            receiver = next(p for p in participants if str(p["id"]) == receiver_id)
             print(f"{giver['name']} -> {receiver['name']}")
         print("Dry run complete. Emails not sent.")
         return
 
-    # Indicate the program is running
     print("Performing Secret Santa email sending...")
 
-    total_emails = len(draw)
+    total_emails = len(participants)
     for index, (giver_id, receiver_id) in enumerate(draw.items(), start=1):
-        giver_info = id_to_participant[giver_id]
-        receiver_info = id_to_participant[receiver_id]
+        giver_info = next(p for p in participants if str(p["id"]) == giver_id)
+        receiver_info = next(p for p in participants if str(p["id"]) == receiver_id)
 
-        email_content = generate_email_content(email_template, giver_info, receiver_info)
+        email_content = generate_email_content(email_template, giver_info, receiver_info, config)
 
         send_email(
             gmail_user,
             gmail_password,
-            sender_name,
+            config.get("SENDER_NAME", "Secret Santa"),
             giver_info["email"],
-            email_subject,
+            config.get("EMAIL_SUBJECT", "Your Secret Santa Assignment!"),
             email_content
         )
         print(f"{index}/{total_emails} emails sent.")
