@@ -38,14 +38,12 @@ GMAIL_PASSWORD=your_app_password_here
 
 To create a Gmail App Password:
 1. Go to [https://myaccount.google.com](https://myaccount.google.com) and log into your Gmail account.
-2. Navigate to **Security** in the sidebar.
+2. Navigate to **Security and sign-in** in the sidebar.
 3. Make sure **2-Step Verification** is turned on.
 4. After enabling it, scroll down to **App passwords**.
-5. Choose:
-   - App: `Mail`
-   - Device: `Other`, then enter something like `SecretSantaScript`
-6. Click **Generate**. Copy the 16-digit password shown.
-7. Paste it into your `credentials.env` as `GMAIL_PASSWORD`.
+5. Write any name in **App name** field.
+6. Click **Create**. Copy the 16-digit password shown.
+7. Paste it into your `credentials.env` as `GMAIL_PASSWORD` **without spaces and quotes**.
 
 > ❗ Do not use your Gmail login password — it won’t work.
 
