@@ -1,5 +1,6 @@
 import argparse
 import base64
+import glob
 import json
 import os
 import random
@@ -251,49 +252,53 @@ def build_message(gmail_user, sender_name, receiver_email, subject, html):
     return msg
 
 
-# ---------------------------------------------------------------- draw history (encoded file)
+# ---------------------------------------------------------------- draw history (encoded files)
 
-# The history file sits next to the participants file: participants_dad.json -> participants_dad.history
-def history_path_for(participants_file):
-    return os.path.splitext(participants_file)[0] + ".history"
+# Every execution that makes a draw writes its own history file next to the participants file:
+# participants_dad.json -> participants_dad_2026-12-27_11-30-23.history
+
+def timestamp():
+    return datetime.now().isoformat(timespec="seconds")
+
+def new_history_path(participants_file, created):
+    base = f"{os.path.splitext(participants_file)[0]}_{created.replace('T', '_').replace(':', '-')}"
+    path, n = base + ".history", 2
+    while os.path.exists(path):
+        path, n = f"{base}-{n}.history", n + 1
+    return path
 
 def load_history(path):
     if not os.path.exists(path):
-        return {"version": 1, "draws": []}
+        fail(f"history file not found: {path}")
     lines = read_text(path, "draw history").splitlines()
     try:
         if not lines or not lines[0].startswith("SECRET SANTA DRAW HISTORY"):
             raise ValueError("unknown header")
-        history = json.loads(zlib.decompress(base64.b64decode("".join(lines[1:]))).decode("utf-8"))
-        if not isinstance(history.get("draws"), list):
-            raise ValueError("no draws list")
-        return history
+        entry = json.loads(zlib.decompress(base64.b64decode("".join(lines[1:]))).decode("utf-8"))
+        if not isinstance(entry.get("pairs"), dict):
+            raise ValueError("no draw in it")
+        return entry
     except (ValueError, zlib.error) as e:
-        fail(f"the draw history {path} is damaged and cannot be read ({e})")
+        fail(f"the history file {path} is damaged or in an old format ({e})")
 
 # Encode (compress + base64) so that cat/less on the file shows nothing readable; write atomically
-def save_history(path, history):
-    payload = base64.b64encode(zlib.compress(json.dumps(history, ensure_ascii=False).encode("utf-8"), 9)).decode("ascii")
+def save_history(path, entry):
+    payload = base64.b64encode(zlib.compress(json.dumps(entry, ensure_ascii=False).encode("utf-8"), 9)).decode("ascii")
     body = "\n".join(payload[i:i + 76] for i in range(0, len(payload), 76))
     temp_path = path + ".tmp"
     with open(temp_path, "w", encoding="utf-8") as file:
         file.write(HISTORY_HEADER + "\n" + body + "\n")
     os.replace(temp_path, path)
 
-def timestamp():
-    return datetime.now().isoformat(timespec="seconds")
-
-def unfinished_draw(history):
-    draws = history["draws"]
-    if draws and not draws[-1]["complete"] and not draws[-1].get("abandoned"):
-        return draws[-1]
-    return None
-
-def last_completed_draw(history):
-    for entry in reversed(history["draws"]):
-        if entry["complete"]:
-            return entry
-    return None
+# All saved draws of a participants file, oldest first, as (path, entry)
+def draws_for(participants_file):
+    stem = os.path.splitext(participants_file)[0]
+    found = []
+    for path in glob.glob(glob.escape(stem) + "_*.history"):
+        entry = load_history(path)
+        if entry.get("participants_file") == os.path.basename(participants_file):
+            found.append((path, entry))
+    return sorted(found, key=lambda item: item[1]["created"])
 
 
 # ---------------------------------------------------------------- the draw
@@ -341,7 +346,7 @@ def secret_santa_draw(ids, allowed, no_mutual_swaps, max_attempts=MAX_DRAW_ATTEM
 # Send each giver in `givers` the email for their receiver in `entry`, over one Gmail connection.
 # Every email is logged in the history at once (time, giver, address). For a normal send it also
 # counts as sent, so a failure can be resumed; with resend=True it is only logged.
-def send_assignments(entry, givers, participants, template, config, credentials, history, history_path, resend=False):
+def send_assignments(entry, givers, participants, template, config, credentials, history_path, resend=False):
     gmail_user, gmail_password = credentials
     sender_name = config.get("SENDER_NAME", "Secret Santa")
     subject = config.get("EMAIL_SUBJECT", "Your Secret Santa Assignment!")
@@ -362,8 +367,8 @@ def send_assignments(entry, givers, participants, template, config, credentials,
             except (smtplib.SMTPException, OSError) as e:
                 print(f"\nSending stopped at '{giver_id}': {e}", file=sys.stderr)
                 if not resend:
-                    print(f"{sent_now} email(s) were sent this time. The draw is saved: fix the problem, then run the same "
-                          f"command with --resume to send the remaining {len(givers) - sent_now}.", file=sys.stderr)
+                    print(f"{sent_now} email(s) were sent this time. The draw is saved: fix the problem, then run "
+                          f"--resume {history_path} to send the remaining {len(givers) - sent_now}.", file=sys.stderr)
                 sys.exit(1)
             sent_now += 1
             entry.setdefault("log", []).append({"event": "resent" if resend else "sent", "giver": giver_id,
@@ -371,7 +376,7 @@ def send_assignments(entry, givers, participants, template, config, credentials,
             if not resend:
                 entry["sent"].append(giver_id)
                 entry["complete"] = len(entry["sent"]) == len(entry["pairs"])
-            save_history(history_path, history)
+            save_history(history_path, entry)
             print(f"{index}/{len(givers)} sent to {giver_id}")
     finally:
         try:
@@ -391,21 +396,45 @@ def check_entry_matches(entry, participants):
 
 def main():
     parser = argparse.ArgumentParser(description="hohoho: Secret Santa Email Sender")
-    parser.add_argument("--file", required=True, help="Path to the participants file (JSON format).")
+    parser.add_argument("--file", help="Path to the participants file (JSON). Needed except with --resume and --resend.")
     parser.add_argument("--credentials", default=os.path.join("personal", "credentials.env"),
                         help="Path to the credentials file (default: personal/credentials.env).")
-    parser.add_argument("--config", default="config.env", help="Path to the config file (default: config.env).")
+    parser.add_argument("--config", help="Path to the config file (default: config.env; --resume and --resend "
+                                         "use the config the draw was made with).")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Make a draw and print it, without sending or saving anything.")
-    mode.add_argument("--resume", action="store_true", help="Finish sending an unfinished draw (after an error).")
-    mode.add_argument("--resend", nargs="+", metavar="ID", help="Send these givers their assignment from the latest draw again.")
+    mode.add_argument("--resume", metavar="HISTORY", help="Finish sending the unfinished draw saved in this .history file.")
+    mode.add_argument("--resend", nargs="+", metavar="ARG",
+                      help="HISTORY ID [ID ...]: send these givers their assignment from this .history file again.")
     mode.add_argument("--preview", nargs="+", metavar="ID",
                       help="Write the email these givers would get (with a random receiver, not the real draw) to preview_<ID>.html.")
-    parser.add_argument("--previous", action="store_true",
-                        help="When drawing, nobody gets the same receiver as in the last completed draw of this participants file.")
+    parser.add_argument("--previous", nargs="?", const=True, metavar="HISTORY",
+                        help="When drawing, nobody gets the same receiver as in this .history file "
+                             "(default: the latest completed draw of this participants file).")
     args = parser.parse_args()
-    if args.previous and (args.resume or args.resend):
-        parser.error("--previous only applies when making a new draw")
+
+    # --resume / --resend: everything comes from the history file
+    entry = history_path = None
+    if args.resume or args.resend:
+        if args.resend and len(args.resend) < 2:
+            parser.error("--resend needs a .history file and at least one id")
+        if args.file:
+            parser.error("--resume and --resend take the participants file from the .history file; leave out --file")
+        if args.previous:
+            parser.error("--previous only applies when making a new draw")
+        history_path = args.resume or args.resend[0]
+        if not history_path.endswith(".history"):
+            parser.error(f"{history_path} is not a .history file")
+        entry = load_history(history_path)
+        base = os.path.dirname(history_path)
+        args.file = os.path.join(base, entry["participants_file"])
+        if not args.config:
+            if not entry.get("config_file"):
+                fail(f"{history_path} does not record which config it was sent with; add --config <that config>")
+            args.config = os.path.join(base, entry["config_file"])
+    elif not args.file:
+        parser.error("--file is required (except with --resume and --resend)")
+    args.config = args.config or "config.env"
 
     # Config, participants, template: all checked before anything else happens
     config = load_env_file(args.config, "config file")
@@ -419,18 +448,20 @@ def main():
         fail(f"email template {template_path}", errors)
     check_shared_emails(participants)
     no_mutual_swaps = config_flag(config, "NO_MUTUAL_SWAPS", True)
-    history_path = history_path_for(args.file)
-    history = load_history(history_path)
     ids = list(participants)
 
-    # The receivers of the last completed draw become one-way exclusions
+    # The receivers of a previous draw become one-way exclusions
     if args.previous:
-        previous = last_completed_draw(history)
-        if previous:
-            exclusions |= {(g, r) for g, r in previous["pairs"].items() if g in participants and r in participants}
-            print(f"Avoiding the receivers from the draw of {previous['created']}.")
+        if args.previous is True:
+            completed = [item for item in draws_for(args.file) if item[1]["complete"]]
+            previous = completed[-1] if completed else None
         else:
-            print(f"Warning: --previous has nothing to avoid, because {history_path} has no completed draw yet.")
+            previous = (args.previous, load_history(args.previous))
+        if previous:
+            exclusions |= {(g, r) for g, r in previous[1]["pairs"].items() if g in participants and r in participants}
+            print(f"Avoiding the receivers from {previous[0]} ({previous[1]['created']}).")
+        else:
+            print(f"Warning: --previous has nothing to avoid, because {args.file} has no completed draw saved yet.")
 
     if args.preview:
         unknown = [pid for pid in args.preview if pid not in participants]
@@ -455,38 +486,45 @@ def main():
     about = [f"Participants: {args.file}", f"Config: {args.config}", f"Subject: {config.get('EMAIL_SUBJECT', 'Your Secret Santa Assignment!')}"]
 
     if args.resend:
-        if not history["draws"]:
-            fail(f"there is no saved draw in {history_path} to resend from")
-        entry = history["draws"][-1]
         check_entry_matches(entry, participants)
-        unknown = [pid for pid in args.resend if pid not in entry["pairs"]]
+        unknown = [pid for pid in args.resend[1:] if pid not in entry["pairs"]]
         if unknown:
-            fail("these ids are not givers in the latest draw", unknown)
-        givers = list(dict.fromkeys(args.resend))
+            fail(f"these ids are not givers in {history_path}", unknown)
+        givers = list(dict.fromkeys(args.resend[1:]))
         confirm_sending([f"About to resend {len(givers)} email(s) from the draw of {entry['created']}:"]
                         + [f"  {pid} -> {participants[pid]['email']}" for pid in givers] + about)
-        send_assignments(entry, givers, participants, template, config, credentials, history, history_path, resend=True)
+        send_assignments(entry, givers, participants, template, config, credentials, history_path, resend=True)
         return
 
     if args.resume:
-        entry = unfinished_draw(history)
-        if not entry:
-            fail(f"there is no unfinished draw in {history_path} to resume")
+        if entry["complete"]:
+            fail(f"the draw in {history_path} is already complete; use --resend for single emails")
+        if entry.get("abandoned"):
+            fail(f"the draw in {history_path} was abandoned for a newer draw on {entry.get('abandoned_at', '?')}")
         check_entry_matches(entry, participants)
         pending = [g for g in entry["pairs"] if g not in entry["sent"]]
         confirm_sending([f"About to send the remaining {len(pending)} of {len(entry['pairs'])} emails "
                          f"from the draw of {entry['created']}."] + about)
-        send_assignments(entry, pending, participants, template, config, credentials, history, history_path)
+        send_assignments(entry, pending, participants, template, config, credentials, history_path)
         return
 
-    # A new draw
-    old = unfinished_draw(history)
-    if old and not args.dry_run:
-        print(f"\nWarning: the draw of {old['created']} is unfinished ({len(old['sent'])} of {len(old['pairs'])} emails sent).")
-        print("Run with --resume to finish it. A new draw gives the people who already got an email a second, different assignment.")
-        if ask("Type 'new' to start a new draw anyway: ") != "new":
-            print("Cancelled. Nothing was sent.")
-            sys.exit(1)
+    # A new draw: warn about unfinished draws and about draws already sent this year
+    unfinished = []
+    if not args.dry_run:
+        earlier = draws_for(args.file)
+        unfinished = [(path, e) for path, e in earlier if not e["complete"] and not e.get("abandoned")]
+        sent_this_year = [(path, e) for path, e in earlier if e["complete"] and e["created"][:4] == timestamp()[:4]]
+        for path, e in unfinished:
+            print(f"\nWarning: the draw in {path} is unfinished ({len(e['sent'])} of {len(e['pairs'])} emails sent).")
+            print(f"Finish it with --resume {path}")
+        for path, e in sent_this_year:
+            print(f"\nWarning: a draw for {args.file} was already sent on {e['created']} ({path}).")
+            print(f"To fix one person's email, use --resend {path} <id> instead.")
+        if unfinished or sent_this_year:
+            print("A new draw gives everyone who already got an email a second, different assignment.")
+            if ask("Type 'new' to start a new draw anyway: ") != "new":
+                print("Cancelled. Nothing was sent.")
+                sys.exit(1)
 
     draw = secret_santa_draw(ids, build_allowed(ids, exclusions), no_mutual_swaps)
 
@@ -498,15 +536,19 @@ def main():
         return
 
     confirm_sending([f"About to send {len(draw)} emails for a new draw."] + about)
-    if old:
-        old["abandoned"] = True
-        old["abandoned_at"] = timestamp()
-    entry = {"created": timestamp(), "pairs": draw, "sent": [], "complete": False,
-             "rules": {"no_mutual_swaps": no_mutual_swaps, "previous": args.previous}}
-    history["draws"].append(entry)
-    save_history(history_path, history)
+    for path, e in unfinished:
+        e["abandoned"] = True
+        e["abandoned_at"] = timestamp()
+        save_history(path, e)
+    created = timestamp()
+    history_path = new_history_path(args.file, created)
+    base = os.path.dirname(history_path) or "."
+    entry = {"version": 2, "created": created, "participants_file": os.path.basename(args.file),
+             "config_file": os.path.relpath(args.config, base), "pairs": draw, "sent": [], "complete": False,
+             "rules": {"no_mutual_swaps": no_mutual_swaps, "previous": bool(args.previous)}, "log": []}
+    save_history(history_path, entry)
     print(f"Draw saved to {history_path}. Sending...")
-    send_assignments(entry, list(draw), participants, template, config, credentials, history, history_path)
+    send_assignments(entry, list(draw), participants, template, config, credentials, history_path)
 
 if __name__ == "__main__":
     main()

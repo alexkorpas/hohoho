@@ -9,7 +9,7 @@ A configurable Python script to automate Secret Santa draw assignments and send 
 - ✅ Fair draw: every valid assignment is equally likely
 - ✅ Exclusion rules, no mutual swaps, and "no repeats from last time" (`--previous`)
 - ✅ Sanity checks before anything is sent (credentials, ids, emails, template placeholders)
-- ✅ Saves every draw in an encoded history file, so a failed send can be resumed and lost emails resent
+- ✅ Saves each draw in its own encoded, timestamped history file, so a failed send can be resumed and lost emails resent
 - ✅ Supports dynamic fields (custom participant data)
 - ✅ Sends HTML emails (with a plain-text version) with embedded GIFs and styling
 - ✅ Uses Gmail via App Passwords (no password sharing!)
@@ -164,27 +164,33 @@ python hohoho.py --file personal/participants_family.json --config personal/conf
 ```
 The script shows what it is about to send and waits for you to type `yes`.
 
-Add `--previous` so nobody gets the same receiver as in the last completed draw of that participants file:
+Every real run saves its draw in its own history file next to the participants file, named with the date and time: `personal/participants_family_2026-12-27_11-30-23.history`. The script prints the name when it saves it.
+
+If a draw for the same participants file was already sent this year, or one is unfinished, the script warns you and asks you to type `new` before making another draw. A second draw gives everyone a second, different assignment.
+
+Add `--previous` so nobody gets the same receiver as in the latest completed draw of that participants file, or give a specific history file:
 ```bash
-python hohoho.py --file personal/participants_family.json --config personal/config_2025.env --previous
+python hohoho.py --file personal/participants_family.json --config personal/config_2026.env --previous
+python hohoho.py --file personal/participants_family.json --config personal/config_2026.env --previous personal/participants_family_2025-12-22_10-00-00.history
 ```
 
 > 💡 You’ll see progress as emails are sent: `1/5 sent to alice`.
 
 ### If sending stops halfway
-The draw is saved before the first email, and every sent email is recorded. Fix the problem and finish the **same** draw:
+Every sent email is recorded as it goes. Fix the problem and finish the **same** draw by giving its history file. The participants file and config are taken from the history file:
 ```bash
-python hohoho.py --file personal/participants_family.json --config personal/config_2025.env --resume
+python hohoho.py --resume personal/participants_family_2026-12-27_11-30-23.history
 ```
 
 ### Resend someone's email
-Sends these givers their assignment from the latest draw again (one or more ids):
+Sends these givers their assignment from that draw again (one or more ids), to the address currently in the participants file. Use it after fixing a wrong address:
 ```bash
-python hohoho.py --file personal/participants_family.json --config personal/config_2025.env --resend alice bob
+python hohoho.py --resend personal/participants_family_2026-12-27_11-30-23.history alice bob
 ```
+The confirmation lists the address each email will go to.
 
 ### Draw history
-Draws are saved in a `.history` file next to the participants file (`participants_family.json` → `participants_family.history`). It is compressed and base64-encoded, so opening it shows nothing readable. This is encoding, not encryption: it prevents accidental peeking, not a determined one. Don't edit or delete it if you want `--resume`, `--resend` and `--previous` to work.
+Each history file holds one draw: the assignments, which participants file and config it used, and a log of every email sent or resent, with its time and address. It is compressed and base64-encoded, so opening it shows nothing readable. This is encoding, not encryption: it prevents accidental peeking, not a determined one. Don't edit or delete these files if you want `--resume`, `--resend` and `--previous` to work.
 
 ---
 
