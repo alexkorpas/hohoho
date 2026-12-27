@@ -6,8 +6,9 @@ import re
 import smtplib
 import sys
 from collections import defaultdict
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
+from html.parser import HTMLParser
 
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
@@ -181,6 +182,50 @@ def render_email(template, giver, receiver, sender_name):
     values.update({f"RECEIVER_{key.upper()}": str(value) for key, value in receiver.items()})
     return PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)
 
+# Plain-text version of the HTML email, for mail apps that do not show HTML (and for spam filters)
+class _TextExtractor(HTMLParser):
+    BLOCK_TAGS = {"p", "br", "div", "h1", "h2", "h3", "h4", "li", "tr", "table", "ul", "ol"}
+    SKIP_TAGS = {"head", "title", "style", "script"}
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.skipping = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP_TAGS:
+            self.skipping += 1
+        elif tag in self.BLOCK_TAGS:
+            self.parts.append("\n- " if tag == "li" else "\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP_TAGS:
+            self.skipping = max(0, self.skipping - 1)
+        elif tag in self.BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.skipping:
+            self.parts.append(re.sub(r"\s+", " ", data))
+
+def html_to_text(html):
+    parser = _TextExtractor()
+    parser.feed(html)
+    parser.close()
+    lines = [line.strip() for line in "".join(parser.parts).splitlines()]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip() + "\n"
+
+def build_message(gmail_user, sender_name, receiver_email, subject, html):
+    msg = EmailMessage()
+    msg["From"] = formataddr((sender_name, gmail_user))
+    msg["To"] = receiver_email
+    msg["Subject"] = subject
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=gmail_user.rpartition("@")[2] or None)
+    msg.set_content(html_to_text(html))
+    msg.add_alternative(html, subtype="html")
+    return msg
+
 def build_allowed(ids, exclusions):
     return {giver: {r for r in ids if r != giver and (giver, r) not in exclusions} for giver in ids}
 
@@ -218,18 +263,29 @@ def secret_santa_draw(ids, allowed, no_mutual_swaps, max_attempts=MAX_DRAW_ATTEM
     fail("could not find a valid draw", [f"no draw followed all the rules in {max_attempts:,} tries",
                                          "the exclusions, --previous and NO_MUTUAL_SWAPS may together be too strict"])
 
-# Send an email
-def send_email(gmail_user, gmail_password, sender_name, receiver_email, subject, message):
-    msg = MIMEMultipart()
-    msg["From"] = f"{sender_name} <{gmail_user}>"
-    msg["To"] = receiver_email
-    msg["Subject"] = subject
-
-    msg.attach(MIMEText(message, "html"))
-
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
-        server.login(gmail_user, gmail_password)
-        server.sendmail(gmail_user, receiver_email, msg.as_string())
+# Send each giver the email for their receiver, over one Gmail connection
+def send_assignments(draw, participants, template, config, credentials):
+    gmail_user, gmail_password = credentials
+    sender_name = config.get("SENDER_NAME", "Secret Santa")
+    subject = config.get("EMAIL_SUBJECT", "Your Secret Santa Assignment!")
+    server = smtp_login(gmail_user, gmail_password)
+    try:
+        for index, (giver_id, receiver_id) in enumerate(draw.items(), start=1):
+            giver = participants[giver_id]
+            html = render_email(template, giver, participants[receiver_id], sender_name)
+            msg = build_message(gmail_user, sender_name, giver["email"], subject, html)
+            try:
+                server.send_message(msg)
+            except smtplib.SMTPServerDisconnected:
+                server = smtp_login(gmail_user, gmail_password)
+                server.send_message(msg)
+            print(f"{index}/{len(draw)} sent to {giver_id}")
+    finally:
+        try:
+            server.quit()
+        except (smtplib.SMTPException, OSError):
+            pass
+    print("All emails sent successfully.")
 
 
 # Main function
@@ -255,7 +311,7 @@ def main():
     check_shared_emails(participants)
 
     # Credentials, checked by logging into Gmail
-    gmail_user, gmail_password = credentials = load_credentials(args.credentials)
+    credentials = load_credentials(args.credentials)
     print("Checking Gmail credentials...", flush=True)
     verify_credentials(*credentials)
     print("Sanity checks passed.")
@@ -272,26 +328,7 @@ def main():
         print("Dry run complete. Emails not sent.")
         return
 
-    print("Performing Secret Santa email sending...")
-
-    total_emails = len(draw)
-    for index, (giver_id, receiver_id) in enumerate(draw.items(), start=1):
-        giver_info = participants[giver_id]
-        receiver_info = participants[receiver_id]
-
-        email_content = render_email(template, giver_info, receiver_info, config.get("SENDER_NAME", "Secret Santa"))
-
-        send_email(
-            gmail_user,
-            gmail_password,
-            config.get("SENDER_NAME", "Secret Santa"),
-            giver_info["email"],
-            config.get("EMAIL_SUBJECT", "Your Secret Santa Assignment!"),
-            email_content
-        )
-        print(f"{index}/{total_emails} emails sent.")
-
-    print("Emails sent successfully.")
+    send_assignments(draw, participants, template, config, credentials)
 
 if __name__ == "__main__":
     main()
