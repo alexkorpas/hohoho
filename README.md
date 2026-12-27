@@ -6,11 +6,14 @@ A configurable Python script to automate Secret Santa draw assignments and send 
 
 ## ✨ Features
 
-- ✅ Graph-based draw logic with exclusion rules
+- ✅ Fair draw: every valid assignment is equally likely
+- ✅ Exclusion rules, no mutual swaps, and "no repeats from last time" (`--previous`)
+- ✅ Sanity checks before anything is sent (credentials, ids, emails, template placeholders)
+- ✅ Saves every draw in an encoded history file, so a failed send can be resumed and lost emails resent
 - ✅ Supports dynamic fields (custom participant data)
-- ✅ Sends HTML emails with embedded GIFs and styling
+- ✅ Sends HTML emails (with a plain-text version) with embedded GIFs and styling
 - ✅ Uses Gmail via App Passwords (no password sharing!)
-- ✅ Dry-run mode for testing assignments
+- ✅ Dry-run and preview modes for testing
 - ✅ Config/env-based (no extra Python packages needed)
 
 ---
@@ -23,14 +26,27 @@ git clone https://github.com/yourusername/secret-santa-emailer.git
 cd secret-santa-emailer
 ```
 
-### 2. Prepare environment files
+### 2. Keep your real files in `personal/`
+
+The `personal/` folder is ignored by Git. Put everything with real names and addresses there: credentials, participant lists, your own configs and templates. Draw history and preview files are written next to the participants file, so they end up there too.
+
+```
+personal/
+  credentials.env
+  participants_family.json
+  config_2025.env
+  email_2025.html
+```
+
+### 3. Prepare environment files
 
 #### 🔐 Credentials (Gmail)
-Create your `credentials.env` file using the provided example:
+Create your credentials file from the provided example:
 ```bash
-cp credentials.env.example credentials.env
+mkdir -p personal
+cp credentials.env.example personal/credentials.env
 ```
-Then **edit `credentials.env`** and fill in your Gmail and App Password:
+Then **edit `personal/credentials.env`** and fill in your Gmail and App Password:
 ```env
 GMAIL_USER=your.email@gmail.com
 GMAIL_PASSWORD=your_app_password_here
@@ -43,24 +59,28 @@ To create a Gmail App Password:
 4. After enabling it, scroll down to **App passwords**.
 5. Write any name in **App name** field.
 6. Click **Create**. Copy the 16-digit password shown.
-7. Paste it into your `credentials.env` as `GMAIL_PASSWORD` **without spaces and quotes**.
+7. Paste it into your credentials file as `GMAIL_PASSWORD` **without spaces and quotes**.
 
 > ❗ Do not use your Gmail login password — it won’t work.
 
 #### ⚙️ Config (non-secret)
-Edit `config.env` to customize:
+Edit `config.env` (or your own copy in `personal/`) to customize:
 ```env
 EMAIL_SUBJECT=🎁 Your Secret Santa Assignment Has Arrived!
 TEMPLATE_PATH=email_template.html
 SENDER_NAME=Secret Santa Bot 🎅
+NO_MUTUAL_SWAPS=true
 ```
+
+- `TEMPLATE_PATH` is relative to the folder of the config file.
+- `NO_MUTUAL_SWAPS` (default `true`) forbids A giving to B while B gives to A. Set it to `false` to allow that.
 
 ---
 
 ## 👥 Participants File: `participants.json`
 
 This file contains two sections:
-- `participants`: list of people (with a unique `id`, required `name` and `email`, and any **custom fields**)
+- `participants`: list of people (with a unique `id`, a required `email`, and any **custom fields** such as `name`)
 - `exclusions`: list of restricted giver-receiver pairs (optionally bidirectional)
 
 ### Example:
@@ -92,12 +112,14 @@ This file contains two sections:
 
 > ✅ You can add **any custom fields** (e.g. `team`, `favorite_food`, `quote`, `department`).
 
+> ✅ Two people may share an email address (e.g. someone reads the email for a grandparent). The script warns about it and asks before going on.
+
 ---
 
 ## 📧 Email Template: `email_template.html`
 
 Use placeholders for both giver and receiver:
-- Format: `{{GIVER_FIELD}}`, `{{RECEIVER_FIELD}}`
+- Format: `{{GIVER_FIELD}}`, `{{RECEIVER_FIELD}}`, plus `{{SENDER_NAME}}`
 - **Case-insensitive** field matching: `team`, `TEAM`, and `Team` all resolve to `{{GIVER_TEAM}}`
 - Replace any field from `participants.json`
 
@@ -108,30 +130,61 @@ Use placeholders for both giver and receiver:
 <p>Remember, your quote is: “{{GIVER_QUOTE}}”</p>
 ```
 
-> ✅ If a placeholder field is missing, it will be replaced with an empty string.
+> ❗ Every participant must have every field the template uses. An unknown placeholder or a missing field stops the script before anything is sent.
+
+---
+
+## ✅ Sanity checks
+
+Every run checks these before drawing or sending, and stops with a list of every problem it finds:
+- The participants file is valid JSON (a trailing comma is pointed out by line)
+- Ids are unique, every participant has a valid email, and exclusions only name existing ids
+- Every template placeholder is known and filled for every participant
+- The Gmail credentials are present and Gmail accepts them (it logs in without sending)
+- A valid draw is possible with the exclusions and rules
 
 ---
 
 ## 🚀 Usage
 
-### Dry Run (no emails sent)
+### Dry Run (no emails sent, nothing saved)
 ```bash
-python hohoho.py \
-  --file participants.json \
-  --credentials credentials.env \
-  --config config.env \
-  --dry-run
+python hohoho.py --file participants.json --config config.env --dry-run
+```
+
+### Preview an email (nothing sent)
+Writes `preview_<id>.html` next to the participants file, using a random receiver (not the real draw):
+```bash
+python hohoho.py --file participants.json --config config.env --preview alice bob
 ```
 
 ### Real Run (sends emails!)
 ```bash
-python hohoho.py \
-  --file participants.json \
-  --credentials credentials.env \
-  --config config.env
+python hohoho.py --file personal/participants_family.json --config personal/config_2025.env
+```
+The script shows what it is about to send and waits for you to type `yes`.
+
+Add `--previous` so nobody gets the same receiver as in the last completed draw of that participants file:
+```bash
+python hohoho.py --file personal/participants_family.json --config personal/config_2025.env --previous
 ```
 
-> 💡 You’ll see progress as emails are sent: `1/5 emails sent.`
+> 💡 You’ll see progress as emails are sent: `1/5 sent to alice`.
+
+### If sending stops halfway
+The draw is saved before the first email, and every sent email is recorded. Fix the problem and finish the **same** draw:
+```bash
+python hohoho.py --file personal/participants_family.json --config personal/config_2025.env --resume
+```
+
+### Resend someone's email
+Sends these givers their assignment from the latest draw again (one or more ids):
+```bash
+python hohoho.py --file personal/participants_family.json --config personal/config_2025.env --resend alice bob
+```
+
+### Draw history
+Draws are saved in a `.history` file next to the participants file (`participants_family.json` → `participants_family.history`). It is compressed and base64-encoded, so opening it shows nothing readable. This is encoding, not encryption: it prevents accidental peeking, not a determined one. Don't edit or delete it if you want `--resume`, `--resend` and `--previous` to work.
 
 ---
 
@@ -139,10 +192,11 @@ python hohoho.py \
 
 | File | Purpose |
 |------|---------|
-| `participants.json` | Givers & receivers, exclusions, dynamic fields |
-| `email_template.html` | Dynamic HTML email with placeholders |
-| `config.env` | Subject, sender name, template path |
-| `credentials.env` | Gmail + App Password (ignored from Git) |
+| `participants.json` | Example givers & receivers, exclusions, dynamic fields |
+| `email_template.html` | Example HTML email with placeholders |
+| `config.env` | Example subject, sender name, template path, rules |
+| `credentials.env.example` | Template for `personal/credentials.env` |
+| `personal/` | Your real files: credentials, participants, configs, templates, draw history (ignored by Git) |
 
 ---
 
