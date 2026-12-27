@@ -11,7 +11,7 @@ A configurable Python script to automate Secret Santa draw assignments and send 
 - ✅ Sanity checks before anything is sent (credentials, ids, emails, template placeholders)
 - ✅ Saves each draw in its own encoded, timestamped history file, so a failed send can be resumed and lost emails resent
 - ✅ Supports dynamic fields (custom participant data)
-- ✅ Sends HTML emails (with a plain-text version) with embedded GIFs and styling
+- ✅ Sends styled HTML emails, with a plain-text version
 - ✅ Uses Gmail via App Passwords (no password sharing!)
 - ✅ Dry-run and preview modes for testing
 - ✅ Config/env-based (no extra Python packages needed)
