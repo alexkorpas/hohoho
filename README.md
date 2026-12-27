@@ -149,18 +149,18 @@ Every run checks these before drawing or sending, and stops with a list of every
 
 ### Dry Run (no emails sent, nothing saved)
 ```bash
-python hohoho.py --file participants.json --config config.env --dry-run
+python hohoho.py --file participants.json --config config.env --credentials personal/credentials.env --dry-run
 ```
 
 ### Preview an email (nothing sent)
 Writes `preview_<id>.html` next to the participants file, using a random receiver (not the real draw):
 ```bash
-python hohoho.py --file participants.json --config config.env --preview alice bob
+python hohoho.py --file participants.json --config config.env --credentials personal/credentials.env --preview alice bob
 ```
 
 ### Real Run (sends emails!)
 ```bash
-python hohoho.py --file personal/participants_family.json --config personal/config_2025.env
+python hohoho.py --file personal/participants_family.json --config personal/config_2025.env --credentials personal/credentials.env
 ```
 The script shows what it is about to send and waits for you to type `yes`.
 
@@ -170,8 +170,8 @@ If a draw for the same participants file was already sent this year, or one is u
 
 Add `--previous` so nobody gets the same receiver as in the latest completed draw of that participants file, or give a specific history file:
 ```bash
-python hohoho.py --file personal/participants_family.json --config personal/config_2026.env --previous
-python hohoho.py --file personal/participants_family.json --config personal/config_2026.env --previous personal/participants_family_2025-12-22_10-00-00.history
+python hohoho.py --file personal/participants_family.json --config personal/config_2026.env --credentials personal/credentials.env --previous
+python hohoho.py --file personal/participants_family.json --config personal/config_2026.env --credentials personal/credentials.env --previous personal/participants_family_2025-12-22_10-00-00.history
 ```
 
 > 💡 You’ll see progress as emails are sent: `1/5 sent to alice`.
@@ -179,14 +179,14 @@ python hohoho.py --file personal/participants_family.json --config personal/conf
 ### If sending stops halfway
 Every sent email is recorded as it goes. Fix the problem and finish the **same** draw by giving its history file, along with the participants file and config it was made with (the script checks they match):
 ```bash
-python hohoho.py --file personal/participants_family.json --config personal/config_2026.env \
+python hohoho.py --file personal/participants_family.json --config personal/config_2026.env --credentials personal/credentials.env \
   --resume personal/participants_family_2026-12-27_11-30-23.history
 ```
 
 ### Resend someone's email
 Sends these givers their assignment from that draw again (one or more ids), to the address currently in the participants file. Use it after fixing a wrong address:
 ```bash
-python hohoho.py --file personal/participants_family.json --config personal/config_2026.env \
+python hohoho.py --file personal/participants_family.json --config personal/config_2026.env --credentials personal/credentials.env \
   --resend personal/participants_family_2026-12-27_11-30-23.history alice bob
 ```
 The confirmation lists the address each email will go to.

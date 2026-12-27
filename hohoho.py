@@ -400,8 +400,7 @@ def check_entry_matches(entry, participants):
 def main():
     parser = argparse.ArgumentParser(description="hohoho: Secret Santa Email Sender")
     parser.add_argument("--file", required=True, help="Path to the participants file (JSON).")
-    parser.add_argument("--credentials", default=os.path.join("personal", "credentials.env"),
-                        help="Path to the credentials file (default: personal/credentials.env).")
+    parser.add_argument("--credentials", required=True, help="Path to the credentials file.")
     parser.add_argument("--config", required=True, help="Path to the config file.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Make a draw and print it, without sending or saving anything.")
