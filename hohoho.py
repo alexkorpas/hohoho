@@ -11,6 +11,7 @@ from email.mime.text import MIMEText
 
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
+MAX_DRAW_ATTEMPTS = 200_000
 PLACEHOLDER = re.compile(r"\{\{([A-Za-z0-9_]+)\}\}")
 
 
@@ -48,6 +49,16 @@ def load_env_file(path, what):
         key, value = line.split("=", 1)
         values[key.strip()] = value.strip()
     return values
+
+def config_flag(config, key, default):
+    value = config.get(key, "").lower()
+    if not value:
+        return default
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    fail(f"{key} in the config file must be true or false, not '{config[key]}'")
 
 def load_credentials(credentials_file):
     credentials = load_env_file(credentials_file, "credentials file")
@@ -170,34 +181,42 @@ def render_email(template, giver, receiver, sender_name):
     values.update({f"RECEIVER_{key.upper()}": str(value) for key, value in receiver.items()})
     return PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)
 
-# Build a graph where nodes are participants and edges represent allowed assignments
-def build_graph(participants, exclusions):
-    graph = defaultdict(list)
-    ids = list(participants)
-    for giver in ids:
-        for receiver in ids:
-            if giver != receiver and (giver, receiver) not in exclusions:
-                graph[giver].append(receiver)
-    return graph
+def build_allowed(ids, exclusions):
+    return {giver: {r for r in ids if r != giver and (giver, r) not in exclusions} for giver in ids}
 
-# Perform the Secret Santa draw using graph traversal
-def secret_santa_draw(graph):
-    ids = list(graph.keys())
-    while True:
-        random.shuffle(ids)
-        draw = {}
-        available = set(ids)
-        valid = True
-        for giver in ids:
-            choices = [receiver for receiver in graph[giver] if receiver in available]
-            if not choices:
-                valid = False
-                break
-            receiver = random.choice(choices)
-            draw[giver] = receiver
-            available.remove(receiver)
-        if valid:
-            return draw
+# True if every giver can get a different receiver (bipartite matching), i.e. a draw can exist at all
+def has_full_matching(ids, allowed):
+    owner = {}
+
+    def assign(giver, visited):
+        for receiver in allowed[giver]:
+            if receiver not in visited:
+                visited.add(receiver)
+                if receiver not in owner or assign(owner[receiver], visited):
+                    owner[receiver] = giver
+                    return True
+        return False
+
+    return all(assign(giver, set()) for giver in ids)
+
+# Shuffle until a draw follows every rule. Every valid draw is equally likely.
+def secret_santa_draw(ids, allowed, no_mutual_swaps, max_attempts=MAX_DRAW_ATTEMPTS):
+    stuck = [giver for giver in ids if not allowed[giver]]
+    if stuck:
+        fail("no valid draw is possible", [f"'{giver}' is not allowed to give to anyone" for giver in stuck])
+    if no_mutual_swaps and len(ids) == 2:
+        fail("no valid draw is possible", ["with only 2 people the draw is always a mutual swap; set NO_MUTUAL_SWAPS=false"])
+    if not has_full_matching(ids, allowed):
+        fail("no valid draw is possible", ["the exclusions leave some people with too few possible receivers to go round"])
+    receivers = list(ids)
+    for _ in range(max_attempts):
+        random.shuffle(receivers)
+        if all(r in allowed[g] for g, r in zip(ids, receivers)):
+            draw = dict(zip(ids, receivers))
+            if not no_mutual_swaps or all(draw[r] != g for g, r in draw.items()):
+                return draw
+    fail("could not find a valid draw", [f"no draw followed all the rules in {max_attempts:,} tries",
+                                         "the exclusions, --previous and NO_MUTUAL_SWAPS may together be too strict"])
 
 # Send an email
 def send_email(gmail_user, gmail_password, sender_name, receiver_email, subject, message):
@@ -241,9 +260,10 @@ def main():
     verify_credentials(*credentials)
     print("Sanity checks passed.")
 
-    # Build the graph and perform the draw
-    graph = build_graph(participants, exclusions)
-    draw = secret_santa_draw(graph)
+    # The draw
+    no_mutual_swaps = config_flag(config, "NO_MUTUAL_SWAPS", True)
+    ids = list(participants)
+    draw = secret_santa_draw(ids, build_allowed(ids, exclusions), no_mutual_swaps)
 
     if args.dry_run:
         print("Secret Santa Draw Results:")
