@@ -21,16 +21,16 @@ HISTORY_HEADER = "SECRET SANTA DRAW HISTORY v1 - encoded so that opening this fi
 PLACEHOLDER = re.compile(r"\{\{([A-Za-z0-9_]+)\}\}")
 
 
-# ---------------------------------------------------------------- helpers
+# Helpers
 
-# Print an error (and any details) and stop
+# Print an error and exit
 def fail(title, details=()):
     print(f"Error: {title}", file=sys.stderr)
     for detail in details:
         print(f"  - {detail}", file=sys.stderr)
     sys.exit(1)
 
-# Ask a question on the terminal; no input (e.g. not a terminal) counts as an empty answer
+# Read an answer; no input counts as empty
 def ask(question):
     try:
         return input(question).strip().lower()
@@ -38,7 +38,7 @@ def ask(question):
         print()
         return ""
 
-# Show what is about to be sent and stop unless the user types "yes"
+# Exit unless the user types 'yes'
 def confirm_sending(lines):
     print()
     for line in lines:
@@ -56,7 +56,7 @@ def read_text(path, what):
     except OSError as e:
         fail(f"could not read {what} {path}: {e}")
 
-# Read KEY=VALUE lines, skipping blanks and # comments
+# Parse KEY=VALUE lines
 def load_env_file(path, what):
     values = {}
     for line in read_text(path, what).splitlines():
@@ -78,7 +78,7 @@ def config_flag(config, key, default):
     fail(f"{key} in the config file must be true or false, not '{config[key]}'")
 
 
-# ---------------------------------------------------------------- credentials
+# Credentials
 
 def load_credentials(credentials_file):
     credentials = load_env_file(credentials_file, "credentials file")
@@ -87,7 +87,7 @@ def load_credentials(credentials_file):
         fail(f"credentials in {credentials_file}", [f"{key} is missing or empty" for key in missing])
     return credentials["GMAIL_USER"], credentials["GMAIL_PASSWORD"]
 
-# Open a logged-in Gmail connection
+# Log into Gmail
 def smtp_login(gmail_user, gmail_password):
     try:
         server = smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30)
@@ -104,7 +104,7 @@ def smtp_login(gmail_user, gmail_password):
         fail("Gmail login", [f"could not log into {SMTP_HOST}: {e}"])
     return server
 
-# Log in without sending anything, to prove the credentials work
+# Check the credentials without sending
 def verify_credentials(gmail_user, gmail_password):
     server = smtp_login(gmail_user, gmail_password)
     try:
@@ -113,9 +113,9 @@ def verify_credentials(gmail_user, gmail_password):
         pass
 
 
-# ---------------------------------------------------------------- participants
+# Participants
 
-# Report a trailing comma (common hand-editing mistake) with its line number
+# Point out a trailing comma, a common JSON mistake
 def trailing_comma_hint(text):
     match = re.search(r",(\s*)[\]}]", text)
     if not match:
@@ -123,7 +123,7 @@ def trailing_comma_hint(text):
     line = text.count("\n", 0, match.start()) + 1
     return [f"line {line} has a comma right before a closing ] or }}, which JSON does not allow"]
 
-# Check ids are unique, every participant has an email, and exclusions only name known ids
+# Unique ids, valid emails, known ids in exclusions
 def validate_participants(data):
     errors = []
     seen = set()
@@ -148,7 +148,7 @@ def validate_participants(data):
                 errors.append(f"exclusion #{index}: {role} '{exclusion[role]}' is not a participant id")
     return errors
 
-# Load participants (as {id: info}) and exclusions (as a set of (giver, receiver))
+# Returns {id: participant} and a set of (giver, receiver) exclusions
 def load_participants(file_path):
     text = read_text(file_path, "participants file")
     try:
@@ -169,7 +169,7 @@ def load_participants(file_path):
             exclusions.add((receiver, giver))
     return participants, exclusions
 
-# Shared addresses can be on purpose (someone reads the email for another person), so only warn
+# Only warn: a shared address can be on purpose
 def check_shared_emails(participants):
     by_email = defaultdict(list)
     for pid, person in participants.items():
@@ -184,9 +184,9 @@ def check_shared_emails(participants):
         fail("stopped because of shared email addresses")
 
 
-# ---------------------------------------------------------------- template and email
+# Template and email
 
-# Every placeholder must be known, and every participant must have the field it needs
+# Every placeholder must be filled for every participant
 def check_template(template, participants):
     errors = []
     for name in sorted(set(PLACEHOLDER.findall(template))):
@@ -207,7 +207,7 @@ def render_email(template, giver, receiver, sender_name):
     values.update({f"RECEIVER_{key.upper()}": str(value) for key, value in receiver.items()})
     return PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)
 
-# Plain-text version of the HTML email, for mail apps that do not show HTML (and for spam filters)
+# Plain-text part of the email
 class _TextExtractor(HTMLParser):
     BLOCK_TAGS = {"p", "br", "div", "h1", "h2", "h3", "h4", "li", "tr", "table", "ul", "ol"}
     SKIP_TAGS = {"head", "title", "style", "script"}
@@ -252,10 +252,10 @@ def build_message(gmail_user, sender_name, receiver_email, subject, html):
     return msg
 
 
-# ---------------------------------------------------------------- draw history (encoded files)
+# Draw history
 
-# Every execution that makes a draw writes its own history file next to the participants file:
-# participants_dad.json -> participants_dad_2026-12-27_11-30-23.history
+# One encoded history file per draw, next to the participants file:
+# participants.json -> participants_2026-12-27_11-30-23.history
 
 def timestamp():
     return datetime.now().isoformat(timespec="seconds")
@@ -281,7 +281,7 @@ def load_history(path):
     except (ValueError, zlib.error) as e:
         fail(f"the history file {path} is damaged or in an old format ({e})")
 
-# Encode (compress + base64) so that cat/less on the file shows nothing readable; write atomically
+# Compressed and base64-encoded, so the file is unreadable at a glance
 def save_history(path, entry):
     payload = base64.b64encode(zlib.compress(json.dumps(entry, ensure_ascii=False).encode("utf-8"), 9)).decode("ascii")
     body = "\n".join(payload[i:i + 76] for i in range(0, len(payload), 76))
@@ -293,7 +293,7 @@ def save_history(path, entry):
 def same_file(a, b):
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
-# All saved draws of a participants file, oldest first, as (path, entry)
+# Saved draws of a participants file, oldest first
 def draws_for(participants_file):
     stem = os.path.splitext(participants_file)[0]
     found = []
@@ -304,12 +304,12 @@ def draws_for(participants_file):
     return sorted(found, key=lambda item: item[1]["created"])
 
 
-# ---------------------------------------------------------------- the draw
+# The draw
 
 def build_allowed(ids, exclusions):
     return {giver: {r for r in ids if r != giver and (giver, r) not in exclusions} for giver in ids}
 
-# True if every giver can get a different receiver (bipartite matching), i.e. a draw can exist at all
+# Whether any valid draw exists (bipartite matching)
 def has_full_matching(ids, allowed):
     owner = {}
 
@@ -324,7 +324,7 @@ def has_full_matching(ids, allowed):
 
     return all(assign(giver, set()) for giver in ids)
 
-# Shuffle until a draw follows every rule. Every valid draw is equally likely.
+# Shuffle until all rules hold, so every valid draw is equally likely
 def secret_santa_draw(ids, allowed, no_mutual_swaps, max_attempts=MAX_DRAW_ATTEMPTS):
     stuck = [giver for giver in ids if not allowed[giver]]
     if stuck:
@@ -344,11 +344,10 @@ def secret_santa_draw(ids, allowed, no_mutual_swaps, max_attempts=MAX_DRAW_ATTEM
                                          "the exclusions, --previous and NO_MUTUAL_SWAPS may together be too strict"])
 
 
-# ---------------------------------------------------------------- sending
+# Sending
 
-# Send each giver in `givers` the email for their receiver in `entry`, over one Gmail connection.
-# Every email is logged in the history at once (time, giver, address). For a normal send it also
-# counts as sent, so a failure can be resumed; with resend=True it is only logged.
+# Send over one connection and log each email in the history.
+# Resends are logged but don't count as sent.
 def send_assignments(entry, givers, participants, template, config, credentials, history_path, resend=False):
     gmail_user, gmail_password = credentials
     sender_name = config.get("SENDER_NAME", "Secret Santa")
@@ -388,14 +387,14 @@ def send_assignments(entry, givers, participants, template, config, credentials,
             pass
     print("All emails sent successfully.")
 
-# Make sure a saved draw still matches the participants file
+# The saved draw must match the participants file
 def check_entry_matches(entry, participants):
     missing = sorted({pid for pair in entry["pairs"].items() for pid in pair if pid not in participants})
     if missing:
         fail("the saved draw names ids that are no longer in the participants file", missing)
 
 
-# ---------------------------------------------------------------- main
+# Main
 
 def main():
     parser = argparse.ArgumentParser(description="hohoho: Secret Santa Email Sender")
@@ -414,7 +413,7 @@ def main():
                              "(default: the latest completed draw of this participants file).")
     args = parser.parse_args()
 
-    # --resume / --resend: the participants file and config must be the ones the draw was made with
+    # --resume/--resend must use the files the draw was made with
     entry = history_path = None
     if args.resume or args.resend:
         if args.resend and len(args.resend) < 2:
@@ -434,7 +433,7 @@ def main():
         if mismatches:
             fail(f"{history_path} does not match the files given", mismatches)
 
-    # Config, participants, template: all checked before anything else happens
+    # Load and check everything before sending
     config = load_env_file(args.config, "config file")
     participants, exclusions = load_participants(args.file)
     template_path = config.get("TEMPLATE_PATH", "email_template.html")
@@ -448,7 +447,7 @@ def main():
     no_mutual_swaps = config_flag(config, "NO_MUTUAL_SWAPS", True)
     ids = list(participants)
 
-    # The receivers of a previous draw become one-way exclusions
+    # Avoid the receivers of a previous draw
     if args.previous:
         if args.previous is True:
             completed = [item for item in draws_for(args.file) if item[1]["complete"]]
@@ -506,7 +505,7 @@ def main():
         send_assignments(entry, pending, participants, template, config, credentials, history_path)
         return
 
-    # A new draw: warn about unfinished draws and about draws already sent this year
+    # Warn before drawing again
     unfinished = []
     if not args.dry_run:
         earlier = draws_for(args.file)
