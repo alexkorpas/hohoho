@@ -177,15 +177,17 @@ python hohoho.py --file personal/participants_family.json --config personal/conf
 > 💡 You’ll see progress as emails are sent: `1/5 sent to alice`.
 
 ### If sending stops halfway
-Every sent email is recorded as it goes. Fix the problem and finish the **same** draw by giving its history file. The participants file and config are taken from the history file:
+Every sent email is recorded as it goes. Fix the problem and finish the **same** draw by giving its history file, along with the participants file and config it was made with (the script checks they match):
 ```bash
-python hohoho.py --resume personal/participants_family_2026-12-27_11-30-23.history
+python hohoho.py --file personal/participants_family.json --config personal/config_2026.env \
+  --resume personal/participants_family_2026-12-27_11-30-23.history
 ```
 
 ### Resend someone's email
 Sends these givers their assignment from that draw again (one or more ids), to the address currently in the participants file. Use it after fixing a wrong address:
 ```bash
-python hohoho.py --resend personal/participants_family_2026-12-27_11-30-23.history alice bob
+python hohoho.py --file personal/participants_family.json --config personal/config_2026.env \
+  --resend personal/participants_family_2026-12-27_11-30-23.history alice bob
 ```
 The confirmation lists the address each email will go to.
 

@@ -290,6 +290,9 @@ def save_history(path, entry):
         file.write(HISTORY_HEADER + "\n" + body + "\n")
     os.replace(temp_path, path)
 
+def same_file(a, b):
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
 # All saved draws of a participants file, oldest first, as (path, entry)
 def draws_for(participants_file):
     stem = os.path.splitext(participants_file)[0]
@@ -396,11 +399,10 @@ def check_entry_matches(entry, participants):
 
 def main():
     parser = argparse.ArgumentParser(description="hohoho: Secret Santa Email Sender")
-    parser.add_argument("--file", help="Path to the participants file (JSON). Needed except with --resume and --resend.")
+    parser.add_argument("--file", required=True, help="Path to the participants file (JSON).")
     parser.add_argument("--credentials", default=os.path.join("personal", "credentials.env"),
                         help="Path to the credentials file (default: personal/credentials.env).")
-    parser.add_argument("--config", help="Path to the config file (default: config.env; --resume and --resend "
-                                         "use the config the draw was made with).")
+    parser.add_argument("--config", required=True, help="Path to the config file.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Make a draw and print it, without sending or saving anything.")
     mode.add_argument("--resume", metavar="HISTORY", help="Finish sending the unfinished draw saved in this .history file.")
@@ -413,13 +415,11 @@ def main():
                              "(default: the latest completed draw of this participants file).")
     args = parser.parse_args()
 
-    # --resume / --resend: everything comes from the history file
+    # --resume / --resend: the participants file and config must be the ones the draw was made with
     entry = history_path = None
     if args.resume or args.resend:
         if args.resend and len(args.resend) < 2:
             parser.error("--resend needs a .history file and at least one id")
-        if args.file:
-            parser.error("--resume and --resend take the participants file from the .history file; leave out --file")
         if args.previous:
             parser.error("--previous only applies when making a new draw")
         history_path = args.resume or args.resend[0]
@@ -427,14 +427,13 @@ def main():
             parser.error(f"{history_path} is not a .history file")
         entry = load_history(history_path)
         base = os.path.dirname(history_path)
-        args.file = os.path.join(base, entry["participants_file"])
-        if not args.config:
-            if not entry.get("config_file"):
-                fail(f"{history_path} does not record which config it was sent with; add --config <that config>")
-            args.config = os.path.join(base, entry["config_file"])
-    elif not args.file:
-        parser.error("--file is required (except with --resume and --resend)")
-    args.config = args.config or "config.env"
+        mismatches = []
+        for given, stored, what in ((args.file, entry["participants_file"], "participants file"),
+                                    (args.config, entry.get("config_file"), "config")):
+            if stored and not same_file(given, os.path.join(base, stored)):
+                mismatches.append(f"the draw was made with the {what} {os.path.join(base, stored)}, not {given}")
+        if mismatches:
+            fail(f"{history_path} does not match the files given", mismatches)
 
     # Config, participants, template: all checked before anything else happens
     config = load_env_file(args.config, "config file")
