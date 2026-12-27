@@ -2,39 +2,72 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Secret Santa Assignment</title>
+  <title>Christmas has been hacked 🎅</title>
 </head>
-<body style="margin: 0; padding: 0; font-family: Arial, sans-serif; background-color: #f2f2f2;">
-  <table width="100%" bgcolor="#f2f2f2" cellpadding="0" cellspacing="0">
+<body style="margin: 0; padding: 0; font-family: Arial, sans-serif; background-color: #fff8ec;">
+  <table width="100%" cellpadding="0" cellspacing="0">
     <tr>
       <td align="center">
-        <table width="600" cellpadding="20" cellspacing="0" style="background: #ffffff; background-size: cover; border-radius: 10px; box-shadow: 0 0 10px rgba(0,0,0,0.1); margin: 40px auto;">
+        <table width="600" cellpadding="20" cellspacing="0" style="background-color: #ffffff; border-radius: 10px; box-shadow: 0 0 10px rgba(0,0,0,0.1); margin: 30px auto;">
           <tr>
             <td align="center">
-              <h2 style="color: #D2232A;">🎅 Santa Had a Snack Emergency 🎄</h2>
+              <h2 style="color: #b71c1c; margin-bottom: 5px;">🎅 Santa got fired.<br>🎄 Christmas got hacked.</h2>
             </td>
           </tr>
           <tr>
-            <td style="font-size: 16px; color: #333;">
-              <p>Hey <strong>{{GIVER_NAME}}</strong> from <strong>{{GIVER_TEAM}}</strong>,</p>
-              <p>Santa was *this* close to delivering all the gifts, but… he discovered an all-you-can-eat cookie buffet and hasn’t moved since. 🍪😵</p>
-              <p>So he asked <strong>{{SENDER_NAME}}</strong> (yes, that's me) to assign <strong>you</strong> to a very important mission.</p>
-              <p>You are now the official <strong>Secret Santa</strong> of <strong>{{RECEIVER_NAME}}</strong>! 🎁</p>
+            <td style="font-size: 16px; color: #333; line-height: 1.5;">
+              <p>Hi <strong>{{GIVER_NAME}}</strong> from <strong>{{GIVER_TEAM}}</strong>,</p>
 
-              <h3 style="color: #D2232A;">Your Secret Profile:</h3>
+              <p>This year the North Pole board (three elves and a reindeer with an MBA) decided that "tradition doesn't scale" and handed Christmas to a startup: <strong>SantAI Inc.</strong> 🤖 Santa was let go by email (<em>"Your role has been automated."</em>) and now delivers pizza by sleigh.</p>
+
+              <p>His replacements: 5,000 humanoid robots and robotic reindeer with LED noses. The trials went… as trials go:</p>
               <ul>
-                <li>🎯 Your motto: “{{GIVER_QUOTE}}”</li>
-                <li>❤️ Favorite thing: {{GIVER_FAVORITE_THING}}</li>
+                <li>The robots visited houses with fast internet first. Everyone else got a text: <em>"Estimated arrival: Easter."</em></li>
+                <li>One robot said "Ho ho ho" and never stopped.</li>
+                <li>The reindeer refused to take off: <em>"Software update: 37%."</em></li>
               </ul>
 
-              <p><em>This message is extremely confidential. No one — not even Santa, not even {{SENDER_NAME}}, not even your dog — knows this assignment.</em></p>
-              <p>Now go forth, bring the joy, and may your gift be the talk of the North Pole. 🎄</p>
-              <p style="margin-top: 30px;">Happy gifting,<br><strong>{{SENDER_NAME}}</strong></p>
+              <p>Then, on December 23rd, the Grinch struck:</p>
+
+              <table width="100%" cellpadding="12" cellspacing="0" style="background-color: #111111; border-radius: 6px; margin: 10px 0 20px;">
+                <tr>
+                  <td style="font-family: 'Courier New', Courier, monospace; font-size: 13px; color: #33ff66; line-height: 1.6;">
+                    &gt; ALERT 23/12 23:59 🚨<br>
+                    &gt; Nice list ....... LOCKED 🔒<br>
+                    &gt; Chimney map ..... LOCKED 🔒<br>
+                    &gt; Robots .......... FROZEN 🥶<br>
+                    &gt; Christmas ....... NOT RESPONDING<br>
+                    &gt;<br>
+                    &gt; Send 3,000,000 candy canes in Bitcoin.<br>
+                    &gt; — Grinch Collective 💚
+                  </td>
+                </tr>
+              </table>
+
+              <p>An intern elf clicked <em>"You won free cookies 🍪 Click here"</em>, and the password for everything turned out to be "rudolf123". The ransomware locked the nice list, the chimney map and even the robots. SantAI asked its own AI for help. It suggested: <em>"Have you tried turning it off and on again?"</em> 🔥</p>
+
+              <p>So only one system is left that can't be hacked: <strong>you</strong>.</p>
+
+              <p style="font-size: 18px; text-align: center; background-color: #fdecea; border-radius: 8px; padding: 15px;"><strong>{{GIVER_NAME}}</strong>, your mission is to be the Secret Santa of <strong>{{RECEIVER_NAME}}</strong> from <strong>{{RECEIVER_TEAM}}</strong>! 🎁</p>
+
+              <h3 style="color: #b71c1c;">🕵️ Intel on your target</h3>
+              <ul>
+                <li>❤️ Loves: {{RECEIVER_FAVORITE_THING}}</li>
+                <li>💬 Often heard saying: "{{RECEIVER_QUOTE}}"</li>
+              </ul>
+
+              <p>No robots, no AI: find something that makes {{RECEIVER_NAME}} laugh. And remember your own motto: "{{GIVER_QUOTE}}"</p>
+
+              <p><em>This mission is top secret. Don't tell anyone, not even the robots.</em></p>
+
+              <p style="margin-top: 30px;">Happy (and encrypted) gifting,<br><strong>{{SENDER_NAME}}</strong><br><em>(The only bot that survived the attack. Its password wasn't "rudolf123".) 🤖🔐</em></p>
+
+              <p style="font-size: 14px; color: #555;">P.S. We hear you're into {{GIVER_FAVORITE_THING}}. Your own Secret Santa might have heard that too. 😉</p>
             </td>
           </tr>
           <tr>
             <td align="center" style="font-size: 12px; color: #777;">
-              <p>🎁 This is an automated email sent by your Secret Santa script. Please do not reply unless you're Santa himself.</p>
+              <p>🔒 If "SantAI Inc." emails you asking for your password to "unlock your gift", don't click anything. We will never ask for your password. Only for a gift.</p>
             </td>
           </tr>
         </table>
@@ -43,4 +76,3 @@
   </table>
 </body>
 </html>
-

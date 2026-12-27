@@ -128,6 +128,8 @@ Use placeholders for both giver and receiver:
 <p>Remember, your quote is: “{{GIVER_QUOTE}}”</p>
 ```
 
+> 💡 The included `email_template.html` shows this in action: it uses the giver's `name`, `team`, `quote` and `favorite_thing`, and the receiver's `name`, `team`, `favorite_thing` and `quote` as gift hints. Try it with `--preview`.
+
 > ❗ Every participant must have every field the template uses. An unknown placeholder or a missing field stops the script before anything is sent.
 
 ---
