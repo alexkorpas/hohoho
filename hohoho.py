@@ -393,6 +393,8 @@ def main():
     mode.add_argument("--dry-run", action="store_true", help="Make a draw and print it, without sending or saving anything.")
     mode.add_argument("--resume", action="store_true", help="Finish sending an unfinished draw (after an error).")
     mode.add_argument("--resend", nargs="+", metavar="ID", help="Send these givers their assignment from the latest draw again.")
+    mode.add_argument("--preview", nargs="+", metavar="ID",
+                      help="Write the email these givers would get (with a random receiver, not the real draw) to preview_<ID>.html.")
     parser.add_argument("--previous", action="store_true",
                         help="When drawing, nobody gets the same receiver as in the last completed draw of this participants file.")
     args = parser.parse_args()
@@ -423,6 +425,22 @@ def main():
             print(f"Avoiding the receivers from the draw of {previous['created']}.")
         else:
             print(f"Warning: --previous has nothing to avoid, because {history_path} has no completed draw yet.")
+
+    if args.preview:
+        unknown = [pid for pid in args.preview if pid not in participants]
+        if unknown:
+            fail("unknown ids for --preview", unknown)
+        allowed = build_allowed(ids, exclusions)
+        sender_name = config.get("SENDER_NAME", "Secret Santa")
+        for pid in args.preview:
+            if not allowed[pid]:
+                fail(f"'{pid}' is not allowed to give to anyone")
+            receiver = participants[random.choice(sorted(allowed[pid]))]
+            out_path = os.path.join(os.path.dirname(args.file), f"preview_{re.sub(r'[^A-Za-z0-9_.-]', '_', pid)}.html")
+            with open(out_path, "w", encoding="utf-8") as file:
+                file.write(render_email(template, participants[pid], receiver, sender_name))
+            print(f"Wrote {out_path} (random receiver, not the real draw)")
+        return
 
     credentials = load_credentials(args.credentials)
     print("Checking Gmail credentials...", flush=True)
