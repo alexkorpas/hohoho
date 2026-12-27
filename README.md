@@ -22,8 +22,8 @@ A configurable Python script to automate Secret Santa draw assignments and send 
 
 ### 1. Clone the repo
 ```bash
-git clone https://github.com/yourusername/secret-santa-emailer.git
-cd secret-santa-emailer
+git clone https://github.com/alexkorpas/secret_santa_emailer.git
+cd secret_santa_emailer
 ```
 
 ### 2. Keep your real files in `personal/`
