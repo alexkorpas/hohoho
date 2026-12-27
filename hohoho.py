@@ -280,6 +280,9 @@ def save_history(path, history):
         file.write(HISTORY_HEADER + "\n" + body + "\n")
     os.replace(temp_path, path)
 
+def timestamp():
+    return datetime.now().isoformat(timespec="seconds")
+
 def unfinished_draw(history):
     draws = history["draws"]
     if draws and not draws[-1]["complete"] and not draws[-1].get("abandoned"):
@@ -336,8 +339,9 @@ def secret_santa_draw(ids, allowed, no_mutual_swaps, max_attempts=MAX_DRAW_ATTEM
 # ---------------------------------------------------------------- sending
 
 # Send each giver in `givers` the email for their receiver in `entry`, over one Gmail connection.
-# With record=True each sent email is saved in the history at once, so a failure can be resumed.
-def send_assignments(entry, givers, participants, template, config, credentials, history=None, history_path=None, record=False):
+# Every email is logged in the history at once (time, giver, address). For a normal send it also
+# counts as sent, so a failure can be resumed; with resend=True it is only logged.
+def send_assignments(entry, givers, participants, template, config, credentials, history, history_path, resend=False):
     gmail_user, gmail_password = credentials
     sender_name = config.get("SENDER_NAME", "Secret Santa")
     subject = config.get("EMAIL_SUBJECT", "Your Secret Santa Assignment!")
@@ -357,15 +361,17 @@ def send_assignments(entry, givers, participants, template, config, credentials,
                     server.send_message(msg)
             except (smtplib.SMTPException, OSError) as e:
                 print(f"\nSending stopped at '{giver_id}': {e}", file=sys.stderr)
-                if record:
+                if not resend:
                     print(f"{sent_now} email(s) were sent this time. The draw is saved: fix the problem, then run the same "
                           f"command with --resume to send the remaining {len(givers) - sent_now}.", file=sys.stderr)
                 sys.exit(1)
             sent_now += 1
-            if record:
+            entry.setdefault("log", []).append({"event": "resent" if resend else "sent", "giver": giver_id,
+                                                "to": giver["email"], "at": timestamp()})
+            if not resend:
                 entry["sent"].append(giver_id)
                 entry["complete"] = len(entry["sent"]) == len(entry["pairs"])
-                save_history(history_path, history)
+            save_history(history_path, history)
             print(f"{index}/{len(givers)} sent to {giver_id}")
     finally:
         try:
@@ -459,7 +465,7 @@ def main():
         givers = list(dict.fromkeys(args.resend))
         confirm_sending([f"About to resend {len(givers)} email(s) from the draw of {entry['created']}:"]
                         + [f"  {pid} -> {participants[pid]['email']}" for pid in givers] + about)
-        send_assignments(entry, givers, participants, template, config, credentials)
+        send_assignments(entry, givers, participants, template, config, credentials, history, history_path, resend=True)
         return
 
     if args.resume:
@@ -470,7 +476,7 @@ def main():
         pending = [g for g in entry["pairs"] if g not in entry["sent"]]
         confirm_sending([f"About to send the remaining {len(pending)} of {len(entry['pairs'])} emails "
                          f"from the draw of {entry['created']}."] + about)
-        send_assignments(entry, pending, participants, template, config, credentials, history, history_path, record=True)
+        send_assignments(entry, pending, participants, template, config, credentials, history, history_path)
         return
 
     # A new draw
@@ -494,12 +500,13 @@ def main():
     confirm_sending([f"About to send {len(draw)} emails for a new draw."] + about)
     if old:
         old["abandoned"] = True
-    entry = {"created": datetime.now().isoformat(timespec="seconds"), "pairs": draw, "sent": [], "complete": False,
+        old["abandoned_at"] = timestamp()
+    entry = {"created": timestamp(), "pairs": draw, "sent": [], "complete": False,
              "rules": {"no_mutual_swaps": no_mutual_swaps, "previous": args.previous}}
     history["draws"].append(entry)
     save_history(history_path, history)
     print(f"Draw saved to {history_path}. Sending...")
-    send_assignments(entry, list(draw), participants, template, config, credentials, history, history_path, record=True)
+    send_assignments(entry, list(draw), participants, template, config, credentials, history, history_path)
 
 if __name__ == "__main__":
     main()
