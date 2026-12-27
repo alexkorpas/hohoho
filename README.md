@@ -130,6 +130,11 @@ Use placeholders for both giver and receiver:
 
 > 💡 The included `email_template.html` shows this in action: it uses the giver's `name`, `team`, `quote` and `favorite_thing`, and the receiver's `name`, `team`, `favorite_thing` and `quote` as gift hints. Try it with `--preview`.
 
+### Example preview
+This is the email Bob gets from the included example files ([HTML version](examples/preview_bob.html)), made with `--preview bob`:
+
+<img src="examples/preview_bob.png" alt="Example Secret Santa email for Bob" width="500">
+
 > ❗ Every participant must have every field the template uses. An unknown placeholder or a missing field stops the script before anything is sent.
 
 ---
