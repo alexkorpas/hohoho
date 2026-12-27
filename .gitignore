@@ -1,4 +1,5 @@
+# Real data: credentials, participants, configs, templates
+personal/
 credentials.env
 __pycache__/
 *.pyc
-

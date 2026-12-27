@@ -4,6 +4,7 @@ from email.mime.multipart import MIMEMultipart
 import random
 import json
 import argparse
+import os
 from collections import defaultdict
 
 # Load credentials from a file
@@ -110,7 +111,7 @@ def generate_email_content(template, giver_info, receiver_info, config):
 def main():
     parser = argparse.ArgumentParser(description="hohoho: Secret Santa Email Sender")
     parser.add_argument("--file", required=True, help="Path to the participants file (JSON format).")
-    parser.add_argument("--credentials", default="credentials.env", help="Path to the credentials file (default: credentials.env).")
+    parser.add_argument("--credentials", default=os.path.join("personal", "credentials.env"), help="Path to the credentials file (default: personal/credentials.env).")
     parser.add_argument("--config", default="config.env", help="Path to the config file (default: config.env).")
     parser.add_argument("--dry-run", action="store_true", help="Perform a dry run without sending emails.")
 
@@ -124,7 +125,10 @@ def main():
     participants, exclusions = load_participants(args.file)
 
     # Load email template
-    email_template = load_email_template(config.get("TEMPLATE_PATH", "email_template.html"))
+    template_path = config.get("TEMPLATE_PATH", "email_template.html")
+    if not os.path.isabs(template_path):
+        template_path = os.path.join(os.path.dirname(args.config), template_path)
+    email_template = load_email_template(template_path)
 
     # Build the graph and perform the draw
     graph = build_graph(participants, exclusions)
