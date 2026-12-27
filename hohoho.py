@@ -457,7 +457,8 @@ def main():
         if unknown:
             fail("these ids are not givers in the latest draw", unknown)
         givers = list(dict.fromkeys(args.resend))
-        confirm_sending([f"About to resend {len(givers)} email(s) from the draw of {entry['created']}: {', '.join(givers)}"] + about)
+        confirm_sending([f"About to resend {len(givers)} email(s) from the draw of {entry['created']}:"]
+                        + [f"  {pid} -> {participants[pid]['email']}" for pid in givers] + about)
         send_assignments(entry, givers, participants, template, config, credentials)
         return
 
