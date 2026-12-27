@@ -31,6 +31,15 @@ def ask(question):
         print()
         return ""
 
+# Show what is about to be sent and stop unless the user types "yes"
+def confirm_sending(lines):
+    print()
+    for line in lines:
+        print(line)
+    if ask("Type 'yes' to send: ") != "yes":
+        print("Cancelled. Nothing was sent.")
+        sys.exit(1)
+
 def read_text(path, what):
     try:
         with open(path, "r", encoding="utf-8") as file:
@@ -328,6 +337,9 @@ def main():
         print("Dry run complete. Emails not sent.")
         return
 
+    confirm_sending([f"About to send {len(draw)} emails.",
+                     f"Participants: {args.file}", f"Config: {args.config}",
+                     f"Subject: {config.get('EMAIL_SUBJECT', 'Your Secret Santa Assignment!')}"])
     send_assignments(draw, participants, template, config, credentials)
 
 if __name__ == "__main__":
