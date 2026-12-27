@@ -1,58 +1,135 @@
-import smtplib
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
-import random
-import json
 import argparse
+import json
 import os
+import random
+import re
+import smtplib
+import sys
 from collections import defaultdict
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 
-# Load credentials from a file
+SMTP_HOST = "smtp.gmail.com"
+SMTP_PORT = 465
+
+
+# Print an error (and any details) and stop
+def fail(title, details=()):
+    print(f"Error: {title}", file=sys.stderr)
+    for detail in details:
+        print(f"  - {detail}", file=sys.stderr)
+    sys.exit(1)
+
+def read_text(path, what):
+    try:
+        with open(path, "r", encoding="utf-8") as file:
+            return file.read()
+    except FileNotFoundError:
+        fail(f"{what} not found: {path}")
+    except OSError as e:
+        fail(f"could not read {what} {path}: {e}")
+
+# Read KEY=VALUE lines, skipping blanks and # comments
+def load_env_file(path, what):
+    values = {}
+    for line in read_text(path, what).splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip()
+    return values
+
 def load_credentials(credentials_file):
-    credentials = {}
-    with open(credentials_file, 'r') as file:
-        for line in file:
-            line = line.strip()
-            if not line or line.startswith('#'):
-                continue
-            if '=' not in line:
-                continue
-            key, value = line.split('=', 1)
-            credentials[key.strip()] = value.strip()
+    credentials = load_env_file(credentials_file, "credentials file")
+    missing = [key for key in ("GMAIL_USER", "GMAIL_PASSWORD") if not credentials.get(key)]
+    if missing:
+        fail(f"credentials in {credentials_file}", [f"{key} is missing or empty" for key in missing])
     return credentials["GMAIL_USER"], credentials["GMAIL_PASSWORD"]
 
-# Load config from a file
-def load_config(config_file):
-    config = {}
-    with open(config_file, 'r') as file:
-        for line in file:
-            line = line.strip()
-            if not line or line.startswith('#'):
-                continue
-            if '=' not in line:
-                continue
-            key, value = line.split('=', 1)
-            config[key.strip()] = value.strip()
-    return config
+# Open a logged-in Gmail connection
+def smtp_login(gmail_user, gmail_password):
+    try:
+        server = smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30)
+    except (smtplib.SMTPException, OSError) as e:
+        fail("Gmail login", [f"could not connect to {SMTP_HOST}: {e}"])
+    try:
+        server.login(gmail_user, gmail_password)
+    except smtplib.SMTPAuthenticationError as e:
+        server.close()
+        fail("Gmail login", [f"Gmail rejected the login for {gmail_user}: {e.smtp_code} {e.smtp_error.decode(errors='replace')}",
+                             "Use a 16-character App Password, not your normal Gmail password."])
+    except (smtplib.SMTPException, OSError) as e:
+        server.close()
+        fail("Gmail login", [f"could not log into {SMTP_HOST}: {e}"])
+    return server
 
-# Load participants and exclusions from a file
+# Log in without sending anything, to prove the credentials work
+def verify_credentials(gmail_user, gmail_password):
+    server = smtp_login(gmail_user, gmail_password)
+    try:
+        server.quit()
+    except (smtplib.SMTPException, OSError):
+        pass
+
+# Report a trailing comma (common hand-editing mistake) with its line number
+def trailing_comma_hint(text):
+    match = re.search(r",(\s*)[\]}]", text)
+    if not match:
+        return []
+    line = text.count("\n", 0, match.start()) + 1
+    return [f"line {line} has a comma right before a closing ] or }}, which JSON does not allow"]
+
+# Check ids are unique, every participant has an email, and exclusions only name known ids
+def validate_participants(data):
+    errors = []
+    seen = set()
+    for index, person in enumerate(data["participants"], start=1):
+        if not isinstance(person, dict) or "id" not in person:
+            errors.append(f"participant #{index} has no 'id'")
+            continue
+        pid = str(person["id"])
+        if pid in seen:
+            errors.append(f"id '{pid}' is used by more than one participant")
+        seen.add(pid)
+        email = str(person.get("email", "")).strip()
+        if not email:
+            errors.append(f"'{pid}' has no email")
+        elif "@" not in email or " " in email:
+            errors.append(f"'{pid}' has an invalid email: '{email}'")
+    for index, exclusion in enumerate(data.get("exclusions", []), start=1):
+        for role in ("giver", "receiver"):
+            if role not in exclusion:
+                errors.append(f"exclusion #{index} has no '{role}'")
+            elif str(exclusion[role]) not in seen:
+                errors.append(f"exclusion #{index}: {role} '{exclusion[role]}' is not a participant id")
+    return errors
+
+# Load participants (as {id: info}) and exclusions (as a set of (giver, receiver))
 def load_participants(file_path):
-    with open(file_path, 'r') as file:
-        data = json.load(file)
-    participants = data["participants"]
+    text = read_text(file_path, "participants file")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        fail(f"{file_path} is not valid JSON", [f"line {e.lineno}, column {e.colno}: {e.msg}"] + trailing_comma_hint(text))
+    if not isinstance(data, dict) or not isinstance(data.get("participants"), list):
+        fail(f"{file_path} must contain a \"participants\" list")
+    errors = validate_participants(data)
+    if errors:
+        fail(f"participants in {file_path}", errors)
+    participants = {str(p["id"]): p for p in data["participants"]}
     exclusions = set()
     for exclusion in data.get("exclusions", []):
+        giver, receiver = str(exclusion["giver"]), str(exclusion["receiver"])
+        exclusions.add((giver, receiver))
         if exclusion.get("bidirectional", True):
-            exclusions.add((str(exclusion["giver"]), str(exclusion["receiver"])))
-            exclusions.add((str(exclusion["receiver"]), str(exclusion["giver"])))
-        else:
-            exclusions.add((str(exclusion["giver"]), str(exclusion["receiver"])))
+            exclusions.add((receiver, giver))
     return participants, exclusions
 
 # Build a graph where nodes are participants and edges represent allowed assignments
 def build_graph(participants, exclusions):
     graph = defaultdict(list)
-    ids = [str(p["id"]) for p in participants]
+    ids = list(participants)
     for giver in ids:
         for receiver in ids:
             if giver != receiver and (giver, receiver) not in exclusions:
@@ -91,11 +168,6 @@ def send_email(gmail_user, gmail_password, sender_name, receiver_email, subject,
         server.login(gmail_user, gmail_password)
         server.sendmail(gmail_user, receiver_email, msg.as_string())
 
-# Load email template from file
-def load_email_template(template_file):
-    with open(template_file, 'r') as file:
-        return file.read()
-
 # Generate email content dynamically
 def generate_email_content(template, giver_info, receiver_info, config):
     content = template
@@ -111,24 +183,25 @@ def generate_email_content(template, giver_info, receiver_info, config):
 def main():
     parser = argparse.ArgumentParser(description="hohoho: Secret Santa Email Sender")
     parser.add_argument("--file", required=True, help="Path to the participants file (JSON format).")
-    parser.add_argument("--credentials", default=os.path.join("personal", "credentials.env"), help="Path to the credentials file (default: personal/credentials.env).")
+    parser.add_argument("--credentials", default=os.path.join("personal", "credentials.env"),
+                        help="Path to the credentials file (default: personal/credentials.env).")
     parser.add_argument("--config", default="config.env", help="Path to the config file (default: config.env).")
     parser.add_argument("--dry-run", action="store_true", help="Perform a dry run without sending emails.")
-
     args = parser.parse_args()
 
-    # Load credentials and config
-    gmail_user, gmail_password = load_credentials(args.credentials)
-    config = load_config(args.config)
-
-    # Load participants and exclusions
+    # Config and participants (checks ids, emails and exclusions)
+    config = load_env_file(args.config, "config file")
     participants, exclusions = load_participants(args.file)
-
-    # Load email template
     template_path = config.get("TEMPLATE_PATH", "email_template.html")
     if not os.path.isabs(template_path):
         template_path = os.path.join(os.path.dirname(args.config), template_path)
-    email_template = load_email_template(template_path)
+    email_template = read_text(template_path, "email template")
+
+    # Credentials, checked by logging into Gmail
+    gmail_user, gmail_password = credentials = load_credentials(args.credentials)
+    print("Checking Gmail credentials...", flush=True)
+    verify_credentials(*credentials)
+    print("Sanity checks passed.")
 
     # Build the graph and perform the draw
     graph = build_graph(participants, exclusions)
@@ -137,18 +210,16 @@ def main():
     if args.dry_run:
         print("Secret Santa Draw Results:")
         for giver_id, receiver_id in draw.items():
-            giver = next(p for p in participants if str(p["id"]) == giver_id)
-            receiver = next(p for p in participants if str(p["id"]) == receiver_id)
-            print(f"{giver['id']} -> {receiver['id']}")
+            print(f"{giver_id} -> {receiver_id}")
         print("Dry run complete. Emails not sent.")
         return
 
     print("Performing Secret Santa email sending...")
 
-    total_emails = len(participants)
+    total_emails = len(draw)
     for index, (giver_id, receiver_id) in enumerate(draw.items(), start=1):
-        giver_info = next(p for p in participants if str(p["id"]) == giver_id)
-        receiver_info = next(p for p in participants if str(p["id"]) == receiver_id)
+        giver_info = participants[giver_id]
+        receiver_info = participants[receiver_id]
 
         email_content = generate_email_content(email_template, giver_info, receiver_info, config)
 
@@ -166,4 +237,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
