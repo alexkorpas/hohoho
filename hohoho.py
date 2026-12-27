@@ -11,6 +11,7 @@ from email.mime.text import MIMEText
 
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
+PLACEHOLDER = re.compile(r"\{\{([A-Za-z0-9_]+)\}\}")
 
 
 # Print an error (and any details) and stop
@@ -19,6 +20,14 @@ def fail(title, details=()):
     for detail in details:
         print(f"  - {detail}", file=sys.stderr)
     sys.exit(1)
+
+# Ask a question on the terminal; no input (e.g. not a terminal) counts as an empty answer
+def ask(question):
+    try:
+        return input(question).strip().lower()
+    except EOFError:
+        print()
+        return ""
 
 def read_text(path, what):
     try:
@@ -126,6 +135,41 @@ def load_participants(file_path):
             exclusions.add((receiver, giver))
     return participants, exclusions
 
+# Shared addresses can be on purpose (someone reads the email for another person), so only warn
+def check_shared_emails(participants):
+    by_email = defaultdict(list)
+    for pid, person in participants.items():
+        by_email[str(person["email"]).strip().lower()].append(pid)
+    shared = {email: ids for email, ids in by_email.items() if len(ids) > 1}
+    if not shared:
+        return
+    print("Warning: some participants share an email address, so that inbox will see all of their assignments:")
+    for email, ids in shared.items():
+        print(f"  - {email}: {', '.join(ids)}")
+    if ask("Continue anyway? [y/N] ") not in ("y", "yes"):
+        fail("stopped because of shared email addresses")
+
+# Every placeholder must be known, and every participant must have the field it needs
+def check_template(template, participants):
+    errors = []
+    for name in sorted(set(PLACEHOLDER.findall(template))):
+        if name == "SENDER_NAME":
+            continue
+        role, _, field = name.partition("_")
+        if role not in ("GIVER", "RECEIVER") or not field:
+            errors.append(f"{{{{{name}}}}} is not a known placeholder (use GIVER_<FIELD>, RECEIVER_<FIELD> or SENDER_NAME)")
+            continue
+        lacking = [pid for pid, person in participants.items() if field not in {key.upper() for key in person}]
+        if lacking:
+            errors.append(f"{{{{{name}}}}} needs the field '{field.lower()}', which is missing for: {', '.join(lacking)}")
+    return errors
+
+def render_email(template, giver, receiver, sender_name):
+    values = {"SENDER_NAME": sender_name}
+    values.update({f"GIVER_{key.upper()}": str(value) for key, value in giver.items()})
+    values.update({f"RECEIVER_{key.upper()}": str(value) for key, value in receiver.items()})
+    return PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)
+
 # Build a graph where nodes are participants and edges represent allowed assignments
 def build_graph(participants, exclusions):
     graph = defaultdict(list)
@@ -168,16 +212,6 @@ def send_email(gmail_user, gmail_password, sender_name, receiver_email, subject,
         server.login(gmail_user, gmail_password)
         server.sendmail(gmail_user, receiver_email, msg.as_string())
 
-# Generate email content dynamically
-def generate_email_content(template, giver_info, receiver_info, config):
-    content = template
-    for placeholder, value in {**giver_info, **receiver_info}.items():
-        key = f"{{{{GIVER_{placeholder.upper()}}}}}"
-        content = content.replace(key, str(giver_info.get(placeholder, "")))
-        key = f"{{{{RECEIVER_{placeholder.upper()}}}}}"
-        content = content.replace(key, str(receiver_info.get(placeholder, "")))
-    content = content.replace("{{SENDER_NAME}}", config.get("SENDER_NAME", "Secret Santa"))
-    return content
 
 # Main function
 def main():
@@ -195,7 +229,11 @@ def main():
     template_path = config.get("TEMPLATE_PATH", "email_template.html")
     if not os.path.isabs(template_path):
         template_path = os.path.join(os.path.dirname(args.config), template_path)
-    email_template = read_text(template_path, "email template")
+    template = read_text(template_path, "email template")
+    errors = check_template(template, participants)
+    if errors:
+        fail(f"email template {template_path}", errors)
+    check_shared_emails(participants)
 
     # Credentials, checked by logging into Gmail
     gmail_user, gmail_password = credentials = load_credentials(args.credentials)
@@ -221,7 +259,7 @@ def main():
         giver_info = participants[giver_id]
         receiver_info = participants[receiver_id]
 
-        email_content = generate_email_content(email_template, giver_info, receiver_info, config)
+        email_content = render_email(template, giver_info, receiver_info, config.get("SENDER_NAME", "Secret Santa"))
 
         send_email(
             gmail_user,
