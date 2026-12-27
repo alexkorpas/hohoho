@@ -1,11 +1,14 @@
 import argparse
+import base64
 import json
 import os
 import random
 import re
 import smtplib
 import sys
+import zlib
 from collections import defaultdict
+from datetime import datetime
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 from html.parser import HTMLParser
@@ -13,8 +16,11 @@ from html.parser import HTMLParser
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
 MAX_DRAW_ATTEMPTS = 200_000
+HISTORY_HEADER = "SECRET SANTA DRAW HISTORY v1 - encoded so that opening this file does not reveal any draw. Do not edit."
 PLACEHOLDER = re.compile(r"\{\{([A-Za-z0-9_]+)\}\}")
 
+
+# ---------------------------------------------------------------- helpers
 
 # Print an error (and any details) and stop
 def fail(title, details=()):
@@ -70,6 +76,9 @@ def config_flag(config, key, default):
         return False
     fail(f"{key} in the config file must be true or false, not '{config[key]}'")
 
+
+# ---------------------------------------------------------------- credentials
+
 def load_credentials(credentials_file):
     credentials = load_env_file(credentials_file, "credentials file")
     missing = [key for key in ("GMAIL_USER", "GMAIL_PASSWORD") if not credentials.get(key)]
@@ -101,6 +110,9 @@ def verify_credentials(gmail_user, gmail_password):
         server.quit()
     except (smtplib.SMTPException, OSError):
         pass
+
+
+# ---------------------------------------------------------------- participants
 
 # Report a trailing comma (common hand-editing mistake) with its line number
 def trailing_comma_hint(text):
@@ -170,6 +182,9 @@ def check_shared_emails(participants):
     if ask("Continue anyway? [y/N] ") not in ("y", "yes"):
         fail("stopped because of shared email addresses")
 
+
+# ---------------------------------------------------------------- template and email
+
 # Every placeholder must be known, and every participant must have the field it needs
 def check_template(template, participants):
     errors = []
@@ -235,6 +250,51 @@ def build_message(gmail_user, sender_name, receiver_email, subject, html):
     msg.add_alternative(html, subtype="html")
     return msg
 
+
+# ---------------------------------------------------------------- draw history (encoded file)
+
+# The history file sits next to the participants file: participants_dad.json -> participants_dad.history
+def history_path_for(participants_file):
+    return os.path.splitext(participants_file)[0] + ".history"
+
+def load_history(path):
+    if not os.path.exists(path):
+        return {"version": 1, "draws": []}
+    lines = read_text(path, "draw history").splitlines()
+    try:
+        if not lines or not lines[0].startswith("SECRET SANTA DRAW HISTORY"):
+            raise ValueError("unknown header")
+        history = json.loads(zlib.decompress(base64.b64decode("".join(lines[1:]))).decode("utf-8"))
+        if not isinstance(history.get("draws"), list):
+            raise ValueError("no draws list")
+        return history
+    except (ValueError, zlib.error) as e:
+        fail(f"the draw history {path} is damaged and cannot be read ({e})")
+
+# Encode (compress + base64) so that cat/less on the file shows nothing readable; write atomically
+def save_history(path, history):
+    payload = base64.b64encode(zlib.compress(json.dumps(history, ensure_ascii=False).encode("utf-8"), 9)).decode("ascii")
+    body = "\n".join(payload[i:i + 76] for i in range(0, len(payload), 76))
+    temp_path = path + ".tmp"
+    with open(temp_path, "w", encoding="utf-8") as file:
+        file.write(HISTORY_HEADER + "\n" + body + "\n")
+    os.replace(temp_path, path)
+
+def unfinished_draw(history):
+    draws = history["draws"]
+    if draws and not draws[-1]["complete"] and not draws[-1].get("abandoned"):
+        return draws[-1]
+    return None
+
+def last_completed_draw(history):
+    for entry in reversed(history["draws"]):
+        if entry["complete"]:
+            return entry
+    return None
+
+
+# ---------------------------------------------------------------- the draw
+
 def build_allowed(ids, exclusions):
     return {giver: {r for r in ids if r != giver and (giver, r) not in exclusions} for giver in ids}
 
@@ -272,23 +332,41 @@ def secret_santa_draw(ids, allowed, no_mutual_swaps, max_attempts=MAX_DRAW_ATTEM
     fail("could not find a valid draw", [f"no draw followed all the rules in {max_attempts:,} tries",
                                          "the exclusions, --previous and NO_MUTUAL_SWAPS may together be too strict"])
 
-# Send each giver the email for their receiver, over one Gmail connection
-def send_assignments(draw, participants, template, config, credentials):
+
+# ---------------------------------------------------------------- sending
+
+# Send each giver in `givers` the email for their receiver in `entry`, over one Gmail connection.
+# With record=True each sent email is saved in the history at once, so a failure can be resumed.
+def send_assignments(entry, givers, participants, template, config, credentials, history=None, history_path=None, record=False):
     gmail_user, gmail_password = credentials
     sender_name = config.get("SENDER_NAME", "Secret Santa")
     subject = config.get("EMAIL_SUBJECT", "Your Secret Santa Assignment!")
     server = smtp_login(gmail_user, gmail_password)
+    sent_now = 0
     try:
-        for index, (giver_id, receiver_id) in enumerate(draw.items(), start=1):
+        for index, giver_id in enumerate(givers, start=1):
             giver = participants[giver_id]
-            html = render_email(template, giver, participants[receiver_id], sender_name)
+            receiver = participants[entry["pairs"][giver_id]]
+            html = render_email(template, giver, receiver, sender_name)
             msg = build_message(gmail_user, sender_name, giver["email"], subject, html)
             try:
-                server.send_message(msg)
-            except smtplib.SMTPServerDisconnected:
-                server = smtp_login(gmail_user, gmail_password)
-                server.send_message(msg)
-            print(f"{index}/{len(draw)} sent to {giver_id}")
+                try:
+                    server.send_message(msg)
+                except smtplib.SMTPServerDisconnected:
+                    server = smtp_login(gmail_user, gmail_password)
+                    server.send_message(msg)
+            except (smtplib.SMTPException, OSError) as e:
+                print(f"\nSending stopped at '{giver_id}': {e}", file=sys.stderr)
+                if record:
+                    print(f"{sent_now} email(s) were sent this time. The draw is saved: fix the problem, then run the same "
+                          f"command with --resume to send the remaining {len(givers) - sent_now}.", file=sys.stderr)
+                sys.exit(1)
+            sent_now += 1
+            if record:
+                entry["sent"].append(giver_id)
+                entry["complete"] = len(entry["sent"]) == len(entry["pairs"])
+                save_history(history_path, history)
+            print(f"{index}/{len(givers)} sent to {giver_id}")
     finally:
         try:
             server.quit()
@@ -296,18 +374,32 @@ def send_assignments(draw, participants, template, config, credentials):
             pass
     print("All emails sent successfully.")
 
+# Make sure a saved draw still matches the participants file
+def check_entry_matches(entry, participants):
+    missing = sorted({pid for pair in entry["pairs"].items() for pid in pair if pid not in participants})
+    if missing:
+        fail("the saved draw names ids that are no longer in the participants file", missing)
 
-# Main function
+
+# ---------------------------------------------------------------- main
+
 def main():
     parser = argparse.ArgumentParser(description="hohoho: Secret Santa Email Sender")
     parser.add_argument("--file", required=True, help="Path to the participants file (JSON format).")
     parser.add_argument("--credentials", default=os.path.join("personal", "credentials.env"),
                         help="Path to the credentials file (default: personal/credentials.env).")
     parser.add_argument("--config", default="config.env", help="Path to the config file (default: config.env).")
-    parser.add_argument("--dry-run", action="store_true", help="Perform a dry run without sending emails.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Make a draw and print it, without sending or saving anything.")
+    mode.add_argument("--resume", action="store_true", help="Finish sending an unfinished draw (after an error).")
+    mode.add_argument("--resend", nargs="+", metavar="ID", help="Send these givers their assignment from the latest draw again.")
+    parser.add_argument("--previous", action="store_true",
+                        help="When drawing, nobody gets the same receiver as in the last completed draw of this participants file.")
     args = parser.parse_args()
+    if args.previous and (args.resume or args.resend):
+        parser.error("--previous only applies when making a new draw")
 
-    # Config and participants (checks ids, emails and exclusions)
+    # Config, participants, template: all checked before anything else happens
     config = load_env_file(args.config, "config file")
     participants, exclusions = load_participants(args.file)
     template_path = config.get("TEMPLATE_PATH", "email_template.html")
@@ -318,29 +410,77 @@ def main():
     if errors:
         fail(f"email template {template_path}", errors)
     check_shared_emails(participants)
+    no_mutual_swaps = config_flag(config, "NO_MUTUAL_SWAPS", True)
+    history_path = history_path_for(args.file)
+    history = load_history(history_path)
+    ids = list(participants)
 
-    # Credentials, checked by logging into Gmail
+    # The receivers of the last completed draw become one-way exclusions
+    if args.previous:
+        previous = last_completed_draw(history)
+        if previous:
+            exclusions |= {(g, r) for g, r in previous["pairs"].items() if g in participants and r in participants}
+            print(f"Avoiding the receivers from the draw of {previous['created']}.")
+        else:
+            print(f"Warning: --previous has nothing to avoid, because {history_path} has no completed draw yet.")
+
     credentials = load_credentials(args.credentials)
     print("Checking Gmail credentials...", flush=True)
     verify_credentials(*credentials)
     print("Sanity checks passed.")
+    about = [f"Participants: {args.file}", f"Config: {args.config}", f"Subject: {config.get('EMAIL_SUBJECT', 'Your Secret Santa Assignment!')}"]
 
-    # The draw
-    no_mutual_swaps = config_flag(config, "NO_MUTUAL_SWAPS", True)
-    ids = list(participants)
+    if args.resend:
+        if not history["draws"]:
+            fail(f"there is no saved draw in {history_path} to resend from")
+        entry = history["draws"][-1]
+        check_entry_matches(entry, participants)
+        unknown = [pid for pid in args.resend if pid not in entry["pairs"]]
+        if unknown:
+            fail("these ids are not givers in the latest draw", unknown)
+        givers = list(dict.fromkeys(args.resend))
+        confirm_sending([f"About to resend {len(givers)} email(s) from the draw of {entry['created']}: {', '.join(givers)}"] + about)
+        send_assignments(entry, givers, participants, template, config, credentials)
+        return
+
+    if args.resume:
+        entry = unfinished_draw(history)
+        if not entry:
+            fail(f"there is no unfinished draw in {history_path} to resume")
+        check_entry_matches(entry, participants)
+        pending = [g for g in entry["pairs"] if g not in entry["sent"]]
+        confirm_sending([f"About to send the remaining {len(pending)} of {len(entry['pairs'])} emails "
+                         f"from the draw of {entry['created']}."] + about)
+        send_assignments(entry, pending, participants, template, config, credentials, history, history_path, record=True)
+        return
+
+    # A new draw
+    old = unfinished_draw(history)
+    if old and not args.dry_run:
+        print(f"\nWarning: the draw of {old['created']} is unfinished ({len(old['sent'])} of {len(old['pairs'])} emails sent).")
+        print("Run with --resume to finish it. A new draw gives the people who already got an email a second, different assignment.")
+        if ask("Type 'new' to start a new draw anyway: ") != "new":
+            print("Cancelled. Nothing was sent.")
+            sys.exit(1)
+
     draw = secret_santa_draw(ids, build_allowed(ids, exclusions), no_mutual_swaps)
 
     if args.dry_run:
         print("Secret Santa Draw Results:")
         for giver_id, receiver_id in draw.items():
             print(f"{giver_id} -> {receiver_id}")
-        print("Dry run complete. Emails not sent.")
+        print("Dry run complete. Emails not sent, draw not saved.")
         return
 
-    confirm_sending([f"About to send {len(draw)} emails.",
-                     f"Participants: {args.file}", f"Config: {args.config}",
-                     f"Subject: {config.get('EMAIL_SUBJECT', 'Your Secret Santa Assignment!')}"])
-    send_assignments(draw, participants, template, config, credentials)
+    confirm_sending([f"About to send {len(draw)} emails for a new draw."] + about)
+    if old:
+        old["abandoned"] = True
+    entry = {"created": datetime.now().isoformat(timespec="seconds"), "pairs": draw, "sent": [], "complete": False,
+             "rules": {"no_mutual_swaps": no_mutual_swaps, "previous": args.previous}}
+    history["draws"].append(entry)
+    save_history(history_path, history)
+    print(f"Draw saved to {history_path}. Sending...")
+    send_assignments(entry, list(draw), participants, template, config, credentials, history, history_path, record=True)
 
 if __name__ == "__main__":
     main()

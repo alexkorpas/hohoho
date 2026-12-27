@@ -1,5 +1,7 @@
-# Real data: credentials, participants, configs, templates
+# Real data: credentials, participants, configs, templates, draw history
 personal/
 credentials.env
+*.history
+*.history.tmp
 __pycache__/
 *.pyc
